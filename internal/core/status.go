@@ -16,8 +16,10 @@ const statusConcurrency = 4
 // A single gate covers both providers and supplemental requests. Credential
 // renewal is serialized independently of read-only quota queries.
 type statusQueries struct {
-	slots chan struct{}
-	renew sync.Mutex
+	slots         chan struct{}
+	renew         sync.Mutex
+	codexProgress func(string, codexStatusResult)
+	agyProgress   func(string, antigravityStatusResult)
 }
 
 func newStatusQueries() *statusQueries {
@@ -50,10 +52,11 @@ func orderedStatusResults[A, R any](accounts []A, query func(A) R) []chan R {
 }
 
 type codexStatusResult struct {
-	quota        quotaStatus
-	resets       string
-	subscription time.Time
-	err          error
+	quota                                      quotaStatus
+	resets                                     string
+	subscription                               time.Time
+	err                                        error
+	quotaReady, resetsReady, subscriptionReady bool
 }
 
 func (q *statusQueries) codex(s store, account savedLogin, client *http.Client) codexStatusResult {
@@ -73,32 +76,48 @@ func (q *statusQueries) codex(s store, account savedLogin, client *http.Client) 
 		return updated, err
 	})
 	release()
+	publish := func(result codexStatusResult) {
+		if q.codexProgress != nil {
+			q.codexProgress(account.id, result)
+		}
+	}
 	if err != nil {
-		return codexStatusResult{err: err}
+		result := codexStatusResult{err: err}
+		publish(result)
+		return result
 	}
 
 	detailsClient := *client
 	if detailsClient.Timeout == 0 || detailsClient.Timeout > 8*time.Second {
 		detailsClient.Timeout = 8 * time.Second
 	}
-	result := codexStatusResult{quota: quota, resets: "unavailable"}
-	var details sync.WaitGroup
-	details.Add(2)
+	result := codexStatusResult{quota: quota, quotaReady: true}
+	publish(result)
+	resets := make(chan string, 1)
+	subscription := make(chan time.Time, 1)
 	go func() {
-		defer details.Done()
 		release := q.acquire()
 		defer release()
+		value := "unavailable"
 		if count, err := resetCount(&detailsClient, credentials); err == nil {
-			result.resets = strconv.Itoa(count)
+			value = strconv.Itoa(count)
 		}
+		resets <- value
 	}()
 	go func() {
-		defer details.Done()
 		release := q.acquire()
 		defer release()
-		result.subscription = subscriptionExpiry(&detailsClient, credentials)
+		subscription <- subscriptionExpiry(&detailsClient, credentials)
 	}()
-	details.Wait()
+	for !result.resetsReady || !result.subscriptionReady {
+		select {
+		case result.resets = <-resets:
+			result.resetsReady = true
+		case result.subscription = <-subscription:
+			result.subscriptionReady = true
+		}
+		publish(result)
+	}
 	return result
 }
 
@@ -111,7 +130,9 @@ func printAllStatuses(output io.Writer, s store, client *http.Client) error {
 		_, err := parseLogin(nil)
 		return err
 	}
-	return printCodexStatuses(output, s, accounts, client, newStatusQueries())
+	return withStatusProgress(output, accounts, nil, false, func(out io.Writer, q *statusQueries) error {
+		return printCodexStatuses(out, s, accounts, client, q)
+	})
 }
 
 func printCodexStatuses(output io.Writer, s store, accounts []savedLogin, client *http.Client, q *statusQueries) error {
@@ -123,22 +144,41 @@ func printCodexStatuses(output io.Writer, s store, accounts []savedLogin, client
 		if index > 0 {
 			fmt.Fprintln(output)
 		}
-		fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
 		result := <-results[index]
+		printCodexStatusEntry(output, account, result, "")
 		if result.err != nil {
-			fmt.Fprintf(output, "  Quota unavailable: %v\n", result.err)
 			failed++
-			continue
 		}
-		fmt.Fprintf(output, "  Plan: %s\n  Reset credits: %s\n  Subscription expires: %s\n",
-			first(result.quota.plan, "unavailable"), result.resets, localStatusTime(result.subscription))
-		printWindow(output, "  5-hour", result.quota.Primary)
-		printWindow(output, "  Weekly", result.quota.Secondary)
 	}
 	if failed != 0 {
 		return fmt.Errorf("quota unavailable for %d of %d accounts", failed, len(accounts))
 	}
 	return nil
+}
+
+func printCodexStatusEntry(output io.Writer, account savedLogin, result codexStatusResult, loading string) {
+	fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
+	if result.err != nil {
+		fmt.Fprintf(output, "  Quota unavailable: %v\n", result.err)
+		return
+	}
+	plan, resets, expiry := loading, loading, loading
+	if result.quotaReady {
+		plan = first(result.quota.plan, "unavailable")
+	}
+	if result.resetsReady {
+		resets = result.resets
+	}
+	if result.subscriptionReady {
+		expiry = localStatusTime(result.subscription)
+	}
+	fmt.Fprintf(output, "  Plan: %s\n  Reset credits: %s\n  Subscription expires: %s\n", plan, resets, expiry)
+	if result.quotaReady {
+		printWindow(output, "  5-hour", result.quota.Primary)
+		printWindow(output, "  Weekly", result.quota.Secondary)
+	} else {
+		fmt.Fprintf(output, "  5-hour: %s\n  Weekly: %s\n", loading, loading)
+	}
 }
 
 type antigravityStatusResult struct {
@@ -162,7 +202,9 @@ func printAntigravityStatuses(output io.Writer, a antigravityStore) error {
 		_, err := parseAntigravityLogin(nil)
 		return err
 	}
-	return printAntigravityAccountStatuses(output, a, accounts, newStatusQueries())
+	return withStatusProgress(output, nil, accounts, false, func(out io.Writer, q *statusQueries) error {
+		return printAntigravityAccountStatuses(out, a, accounts, q)
+	})
 }
 
 func printAntigravityAccountStatuses(output io.Writer, a antigravityStore, accounts []savedAntigravityLogin, q *statusQueries) error {
@@ -171,15 +213,12 @@ func printAntigravityAccountStatuses(output io.Writer, a antigravityStore, accou
 		if index > 0 {
 			fmt.Fprintln(output)
 		}
-		fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
-		if result.err != nil {
-			fmt.Fprintf(output, "  Quota unavailable: %v\n", result.err)
-			failed++
-			return
+		printAGYStatusEntry(output, account, &result, "")
+		if q.agyProgress != nil {
+			q.agyProgress(account.id, result)
 		}
-		now := time.Now()
-		for _, w := range result.status.Windows {
-			printQuotaLine(output, "  "+w.Label, w.Remaining, w.ResetAt, now)
+		if result.err != nil {
+			failed++
 		}
 	}
 
@@ -206,7 +245,11 @@ func printAntigravityAccountStatuses(output io.Writer, a antigravityStore, accou
 		release := q.acquire()
 		defer release()
 		status, err := fetchAntigravityStatusWithSnapshot(a, account, snapshot, fetchAntigravityStatus)
-		return antigravityStatusResult{status, err}
+		result := antigravityStatusResult{status, err}
+		if err == nil && q.agyProgress != nil {
+			q.agyProgress(account.id, result)
+		}
+		return result
 	})
 	var updated agyQuerySnapshot
 	if parallel {
@@ -231,6 +274,22 @@ func printAntigravityAccountStatuses(output io.Writer, a antigravityStore, accou
 	return nil
 }
 
+func printAGYStatusEntry(output io.Writer, account savedAntigravityLogin, result *antigravityStatusResult, loading string) {
+	fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
+	if result == nil {
+		fmt.Fprintf(output, "  Quota: %s\n", loading)
+		return
+	}
+	if result.err != nil {
+		fmt.Fprintf(output, "  Quota unavailable: %v\n", result.err)
+		return
+	}
+	now := time.Now()
+	for _, w := range result.status.Windows {
+		printQuotaLine(output, "  "+w.Label, w.Remaining, w.ResetAt, now)
+	}
+}
+
 func printAllProviderStatuses(output io.Writer, s store, client *http.Client) error {
 	accounts, codexErr := s.listedAccounts()
 	a := newAntigravityStore(s)
@@ -243,7 +302,12 @@ func printAllProviderStatuses(output io.Writer, s store, client *http.Client) er
 		return err
 	}
 
-	q := newStatusQueries()
+	return withStatusProgress(output, accounts, agyAccounts, true, func(out io.Writer, q *statusQueries) error {
+		return printProviderStatuses(out, s, a, accounts, agyAccounts, codexErr, agyErr, client, q)
+	})
+}
+
+func printProviderStatuses(output io.Writer, s store, a antigravityStore, accounts []savedLogin, agyAccounts []savedAntigravityLogin, codexErr, agyErr error, client *http.Client, q *statusQueries) error {
 	if len(accounts) == 0 {
 		printSectionHeader(output, "Antigravity")
 		return errors.Join(codexErr, printAntigravityAccountStatuses(newIndentWriter(output, "  "), a, agyAccounts, q))
