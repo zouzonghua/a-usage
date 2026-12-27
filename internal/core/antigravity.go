@@ -556,7 +556,45 @@ func fetchAntigravityStatusForAccount(a antigravityStore, account savedAntigravi
 	return fetchAntigravityStatusForAccountWith(a, account, fetchAntigravityStatus)
 }
 
+// Snapshot companion files before starting the active subprocess. Saved
+// accounts use private copies rather than reading files while agy updates them.
+type agyQuerySnapshot struct {
+	tokenName string
+	files     map[string][]byte
+	complete  bool
+}
+
+func (a antigravityStore) querySnapshot() agyQuerySnapshot {
+	snapshot := agyQuerySnapshot{tokenName: a.activeTokenFileName(), files: make(map[string][]byte), complete: true}
+	for _, name := range []string{"antigravity-oauth-token-unified-session", "settings.json"} {
+		data, err := readAuth(filepath.Join(a.activeHome, name))
+		if err != nil {
+			snapshot.complete = false
+		} else if data != nil {
+			snapshot.files[name] = data
+		}
+	}
+	return snapshot
+}
+
+func (s agyQuerySnapshot) changed(other agyQuerySnapshot) bool {
+	if s.tokenName != other.tokenName || len(s.files) != len(other.files) {
+		return true
+	}
+	for name, data := range s.files {
+		if next, ok := other.files[name]; !ok || !bytes.Equal(data, next) {
+			return true
+		}
+	}
+	return false
+}
+
 func fetchAntigravityStatusForAccountWith(a antigravityStore, account savedAntigravityLogin,
+	fetch func(string) (antigravityStatus, []byte, error)) (antigravityStatus, error) {
+	return fetchAntigravityStatusWithSnapshot(a, account, a.querySnapshot(), fetch)
+}
+
+func fetchAntigravityStatusWithSnapshot(a antigravityStore, account savedAntigravityLogin, snapshot agyQuerySnapshot,
 	fetch func(string) (antigravityStatus, []byte, error)) (antigravityStatus, error) {
 	if account.id == "system" {
 		status, _, err := fetch("")
@@ -574,14 +612,14 @@ func fetchAntigravityStatusForAccountWith(a antigravityStore, account savedAntig
 	defer os.RemoveAll(tempHome)
 
 	agyDir := filepath.Join(tempHome, ".gemini", "antigravity-cli")
-	stagedTokenPath := filepath.Join(agyDir, a.activeTokenFileName())
+	stagedTokenPath := filepath.Join(agyDir, snapshot.tokenName)
 	if err := writeAuth(stagedTokenPath, account.tokenData, nil); err != nil {
 		return antigravityStatus{}, err
 	}
 	// agy requires settings.json / session marker alongside the token file to recognize login state.
-	for _, extra := range []string{"antigravity-oauth-token-unified-session", "settings.json"} {
-		if extraData, readErr := readAuth(filepath.Join(a.activeHome, extra)); readErr == nil && extraData != nil {
-			_ = writeAuth(filepath.Join(agyDir, extra), extraData, nil)
+	for name, data := range snapshot.files {
+		if err := writeAuth(filepath.Join(agyDir, name), data, nil); err != nil {
+			return antigravityStatus{}, err
 		}
 	}
 

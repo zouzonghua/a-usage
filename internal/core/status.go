@@ -183,19 +183,47 @@ func printAntigravityAccountStatuses(output io.Writer, a antigravityStore, accou
 		}
 	}
 
-	// Query the active AGY login first, as its subprocess may refresh the
-	// session files copied into saved accounts' isolated temporary homes.
+	// The fast path snapshots existing companion files before the active
+	// process starts. Each saved account still runs in its own private home.
+	// On a cold/missing session, retain the active-first initialization path.
 	start := 0
+	snapshot := a.querySnapshot()
+	parallel := len(accounts) > 1 && accounts[0].id == "system" &&
+		snapshot.complete && len(snapshot.files) > 0
+	var activeDone chan antigravityStatusResult
 	if len(accounts) > 0 && accounts[0].id == "system" {
-		printResult(0, accounts[0], q.antigravity(a, accounts[0]))
 		start = 1
+		if parallel {
+			activeDone = make(chan antigravityStatusResult, 1)
+			go func() { activeDone <- q.antigravity(a, accounts[0]) }()
+		} else {
+			printResult(0, accounts[0], q.antigravity(a, accounts[0]))
+			snapshot = a.querySnapshot()
+		}
 	}
 	saved := accounts[start:]
 	results := orderedStatusResults(saved, func(account savedAntigravityLogin) antigravityStatusResult {
-		return q.antigravity(a, account)
+		release := q.acquire()
+		defer release()
+		status, err := fetchAntigravityStatusWithSnapshot(a, account, snapshot, fetchAntigravityStatus)
+		return antigravityStatusResult{status, err}
 	})
+	var updated agyQuerySnapshot
+	if parallel {
+		printResult(0, accounts[0], <-activeDone)
+		updated = a.querySnapshot()
+	}
 	for i, account := range saved {
-		printResult(i+start, account, <-results[i])
+		result := <-results[i]
+		// Retry only a failed speculative query when the active process
+		// actually refreshed companion files. Never retry with changed
+		// saved credentials (including a concurrent external update).
+		if parallel && result.err != nil && updated.complete && snapshot.changed(updated) {
+			if data, err := readAuth(a.profileTokenPath(account.id)); err == nil && bytes.Equal(data, account.tokenData) {
+				result = q.antigravity(a, account)
+			}
+		}
+		printResult(i+start, account, result)
 	}
 	if failed != 0 {
 		return fmt.Errorf("quota unavailable for %d of %d Antigravity accounts", failed, len(accounts))
