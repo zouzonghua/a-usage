@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zouzonghua/codex-usage/internal/platform"
 	"io"
 	"os"
 	"path/filepath"
@@ -128,13 +129,9 @@ func newStore() (store, error) {
 	if err != nil {
 		return store{}, err
 	}
-	dataHome := os.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(dataHome) {
-		dataHome = filepath.Join(home, ".local", "share")
-	}
 	return store{
 		active: filepath.Join(first(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")), "auth.json"),
-		root:   filepath.Join(dataHome, "CodexUsage"),
+		root:   platform.ApplicationSupportRoot(home, os.Getenv("XDG_DATA_HOME")),
 	}, nil
 }
 
@@ -302,6 +299,10 @@ func (s store) switchTargetAvailable(id string) error {
 }
 
 func (s store) activate(id string) (login, error) {
+	return s.activateChecked(id, nil)
+}
+
+func (s store) activateChecked(id string, expected []byte) (login, error) {
 	current, err := readAuth(s.active)
 	if err != nil {
 		return login{}, err
@@ -317,6 +318,9 @@ func (s store) activate(id string) (login, error) {
 		if selected.id != id {
 			continue
 		}
+		if expected != nil && !bytes.Equal(selected.data, expected) {
+			return login{}, errors.New("credentials changed during the operation; retry")
+		}
 		if current != nil {
 			active, err := parseLogin(current)
 			if err != nil {
@@ -327,6 +331,12 @@ func (s store) activate(id string) (login, error) {
 			}
 			if _, err := s.archive(active); err != nil {
 				return login{}, err
+			}
+		}
+		if expected != nil {
+			latest, err := readAuth(s.profilePath(id))
+			if err != nil || !bytes.Equal(latest, expected) {
+				return login{}, errors.New("credentials changed during the operation; retry")
 			}
 		}
 		return selected.login, writeAuth(s.active, selected.data, current)

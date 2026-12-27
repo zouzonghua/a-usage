@@ -55,9 +55,16 @@ public struct AntigravityUsageClient: Sendable {
     }
 
     private let executableOverride: URL?
+    private let bridge: GoUsageBridge?
 
-    public init(executable: URL? = nil) {
+    public init(executable: URL? = nil, helperURL: URL? = nil) {
         self.executableOverride = executable
+        self.bridge = helperURL.map { GoUsageBridge(executable: $0) }
+    }
+
+    private func decode(_ data: Data) async throws -> AntigravityUsage {
+        if let bridge { return try await bridge.decodeAntigravityUsage(data) }
+        return try Self.decodeUsageResponse(data: data)
     }
 
     public func fetchUsage() async throws -> AntigravityUsage {
@@ -68,10 +75,19 @@ public struct AntigravityUsageClient: Sendable {
         }
 
         let outputData = try await Self.runUsageCommand(executable: executable, homeDirectory: nil)
-        return try Self.decodeUsageResponse(data: outputData)
+        return try await self.decode(outputData)
     }
 
     public func fetchUsage(for account: AntigravityAccount, store: AntigravityAuthStore) async throws -> AntigravityUsage {
+        if let bridge, let executable = self.executableOverride ?? Self.executableURL() {
+            let expected = try store.tokenData(for: account)
+            do {
+                return try await bridge.fetchAntigravity(id: account.id, executable: executable, expectedToken: expected)
+            } catch SharedAccountBridgeError.incompatibleLayout {
+                // Read-only compatibility inspection declined the old layout
+                // before starting a subprocess or changing saved credentials.
+            }
+        }
         if account.source == .system {
             return try await self.fetchUsage()
         }
@@ -109,7 +125,7 @@ public struct AntigravityUsageClient: Sendable {
         if let updatedToken = try? Data(contentsOf: stagedTokenURL), !updatedToken.isEmpty, updatedToken != originalToken {
             _ = try? store.replaceToken(for: account, with: updatedToken, expectedData: originalToken)
         }
-        return try Self.decodeUsageResponse(data: outputData)
+        return try await self.decode(outputData)
     }
 
     public static func decodeUsageResponse(data: Data, now: Date = Date()) throws -> AntigravityUsage {

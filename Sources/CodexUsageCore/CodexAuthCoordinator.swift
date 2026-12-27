@@ -10,15 +10,18 @@ public final class CodexAuthCoordinator {
     private let store: CodexAccountStore
     private let renew: @MainActor (URL) async throws -> Void
     private let now: () -> Date
+    private let helperURL: URL?
     private var refreshes: [String: Refresh] = [:]
 
     public init(
         store: CodexAccountStore,
         now: @escaping () -> Date = Date.init,
+        helperURL: URL? = nil,
         renew: @escaping @MainActor (URL) async throws -> Void = { try await CodexCLI().refreshCredentials(at: $0) })
     {
         self.store = store
         self.now = now
+        self.helperURL = helperURL
         self.renew = renew
     }
 
@@ -52,7 +55,8 @@ public final class CodexAuthCoordinator {
                 guard renewed.expiresAt.map({ $0 > self.now() }) ?? (renewed.accessToken != credentials.accessToken) else {
                     throw CodexUsageError.unauthorized
                 }
-                _ = try self.store.replaceCredentials(for: account, with: data, expectedData: original)
+                _ = try await self.store.replaceCredentialsShared(for: account, at: temporaryHome, data: data,
+                                                                  expectedData: original, helperURL: self.helperURL)
                 return renewed
             } catch {
                 try Task.checkCancellation()

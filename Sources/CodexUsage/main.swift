@@ -44,10 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let subscriptionRefreshInterval: TimeInterval = 24 * 60 * 60
     private static let dailyDataCacheKey = "dailyUsageCacheV2"
     private let accountStore = CodexAccountStore()
-    private lazy var authCoordinator = CodexAuthCoordinator(store: self.accountStore)
-    private let usageClient = CodexUsageClient()
+    private lazy var authCoordinator = CodexAuthCoordinator(store: self.accountStore, helperURL: AppDelegate.goHelperURL, renew: { home in
+        try await CodexCLI(helperURL: AppDelegate.goHelperURL).refreshCredentials(at: home)
+    })
+    private static let goHelperURL = Bundle.main.bundleURL.pathExtension == "app"
+        ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cu-core") : nil
+    private let usageClient = CodexUsageClient(helperURL: AppDelegate.goHelperURL)
     private let antigravityStore = AntigravityAuthStore()
-    private let antigravityClient = AntigravityUsageClient()
+    private let antigravityClient = AntigravityUsageClient(helperURL: AppDelegate.goHelperURL)
     private let updateChecker = CodexUpdateChecker()
     private var statusItem: NSStatusItem!
     private var language = CodexLanguage.load()
@@ -500,33 +504,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let account = self.antigravityAccounts.first(where: { $0.id == id })
         else { return }
         self.cancelRefresh()
-        do {
-            if account.source == .saved {
-                _ = try self.antigravityStore.switchToAccount(account)
+        self.accountOperationTask = Task { @MainActor in
+            defer { self.finishAccountOperation() }
+            do {
+                if account.source == .saved {
+                    _ = try await self.antigravityStore.switchToAccountShared(account, helperURL: AppDelegate.goHelperURL)
+                }
+                self.reloadAntigravityAccounts()
+                self.selectedAntigravityAccountID = self.antigravityAccounts.first(where: { $0.source == .system })?.id
+                self.antigravityErrorByAccount[account.cacheKey] = nil
+                UserDefaults.standard.set(self.selectedAntigravityAccountID, forKey: "selectedAntigravityAccountID")
+            } catch is CancellationError {
+            } catch {
+                self.showAlert(title: self.text.unableToSwitchAccount, message: self.text.errorMessage(error))
             }
-            self.reloadAntigravityAccounts()
-            self.selectedAntigravityAccountID = self.antigravityAccounts.first(where: { $0.source == .system })?.id
-            self.antigravityErrorByAccount[account.cacheKey] = nil
-            UserDefaults.standard.set(self.selectedAntigravityAccountID, forKey: "selectedAntigravityAccountID")
-            self.rebuildMenu()
-            self.refreshSelectedAccount()
-        } catch {
-            self.showAlert(title: self.text.unableToSwitchAccount, message: self.text.errorMessage(error))
         }
+        self.rebuildMenu()
     }
 
     @objc private func importAntigravityAccount() {
         guard self.accountOperationTask == nil else { return }
-        do {
-            let imported = try self.antigravityStore.importLogin()
-            self.reloadAntigravityAccounts()
-            self.selectedAntigravityAccountID = self.antigravityAccounts.first(where: { $0.cacheKey == imported.cacheKey })?.id
-                ?? self.selectedAntigravityAccountID
-            self.rebuildMenu()
-            self.refreshSelectedAccount()
-        } catch {
-            self.showAlert(title: self.text.unableToAddAccount, message: self.text.errorMessage(error))
+        self.cancelRefresh()
+        self.accountOperationTask = Task { @MainActor in
+            defer { self.finishAccountOperation() }
+            do {
+                let imported = try await self.antigravityStore.importLoginShared(helperURL: AppDelegate.goHelperURL)
+                self.reloadAntigravityAccounts()
+                self.selectedAntigravityAccountID = self.antigravityAccounts.first(where: { $0.cacheKey == imported.cacheKey })?.id
+                    ?? self.selectedAntigravityAccountID
+            } catch is CancellationError {
+            } catch {
+                self.showAlert(title: self.text.unableToAddAccount, message: self.text.errorMessage(error))
+            }
         }
+        self.rebuildMenu()
     }
 
     @objc private func deleteAntigravityAccount(_ sender: NSMenuItem) {
@@ -544,16 +555,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: self.text.cancel)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        do {
-            try self.antigravityStore.removeAccount(account)
-            self.antigravityUsageByAccount[account.cacheKey] = nil
-            self.antigravityErrorByAccount[account.cacheKey] = nil
-            self.reloadAntigravityAccounts()
-            self.rebuildMenu()
-            self.refreshSelectedAccount()
-        } catch {
-            self.showAlert(title: self.text.unableToManageAccount, message: self.text.errorMessage(error))
+        self.cancelRefresh()
+        self.accountOperationTask = Task { @MainActor in
+            defer { self.finishAccountOperation() }
+            do {
+                try await self.antigravityStore.removeAccountShared(account, helperURL: AppDelegate.goHelperURL)
+                self.antigravityUsageByAccount[account.cacheKey] = nil
+                self.antigravityErrorByAccount[account.cacheKey] = nil
+                self.reloadAntigravityAccounts()
+            } catch is CancellationError {
+            } catch {
+                self.showAlert(title: self.text.unableToManageAccount, message: self.text.errorMessage(error))
+            }
         }
+        self.rebuildMenu()
     }
 
     private func reloadAntigravityAccounts() {
@@ -606,7 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         _ = try await self.authCoordinator.validCredentials(for: account)
                     }
                     try Task.checkCancellation()
-                    try self.accountStore.activate(account)
+                    try await self.accountStore.activateShared(account, helperURL: AppDelegate.goHelperURL)
                 }
                 _ = self.reloadAccounts()
                 self.selectedAccountID = self.accounts.first(where: { $0.source == .system })?.id
@@ -932,7 +947,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let originalData = account.flatMap { try? self.accountStore.authData(for: $0) }
                 let systemURL = self.accountStore.systemHomeURL.appendingPathComponent("auth.json")
                 let originalSystemData = try? Data(contentsOf: systemURL)
-                try await CodexCLI().login(at: homeURL)
+                try await CodexCLI(helperURL: AppDelegate.goHelperURL).login(at: homeURL)
                 try Task.checkCancellation()
                 let data = try Data(contentsOf: homeURL.appendingPathComponent("auth.json"))
                 let loggedInCredentials = try CodexAccountStore.parseCredentials(data: data)
@@ -941,7 +956,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 let registered: CodexAccount
                 if let account {
-                    registered = try self.accountStore.replaceCredentials(for: account, with: data, expectedData: originalData)
+                    registered = try await self.accountStore.replaceCredentialsShared(for: account, at: homeURL, data: data,
+                                                                                       expectedData: originalData, helperURL: AppDelegate.goHelperURL)
                     self.clearCache(for: account)
                 } else {
                     let currentData = try? Data(contentsOf: systemURL)
@@ -951,7 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     {
                         throw CodexUsageError.credentialsChanged
                     }
-                    registered = try self.accountStore.importLogin(at: homeURL)
+                    registered = try await self.accountStore.importLoginShared(at: homeURL, expectedSystemData: originalSystemData, helperURL: AppDelegate.goHelperURL)
                 }
                 self.clearCache(for: registered)
                 _ = self.reloadAccounts()
@@ -992,7 +1008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await self.authCoordinator.cancel(for: account)
             do {
                 try Task.checkCancellation()
-                try self.accountStore.removeAccount(account)
+                try await self.accountStore.removeAccountShared(account, helperURL: AppDelegate.goHelperURL)
                 self.clearCache(for: account)
                 _ = self.reloadAccounts()
             } catch is CancellationError {

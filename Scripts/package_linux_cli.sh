@@ -11,8 +11,7 @@ mkdir -p dist
 staging="$(mktemp -d "$PWD/dist/.linux-cli.XXXXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 (
-    cd Sources/LinuxCLI
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$version" -o "$staging/$asset" .
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X github.com/zouzonghua/codex-usage/internal/core.version=$version" -o "$staging/$asset" ./cmd/cu
 )
 format="$(file -b "$staging/$asset")"
 printf '%s\n' "$format"
