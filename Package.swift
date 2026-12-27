@@ -1,12 +1,9 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-var products: [Product] = [
-    .executable(name: "codex-usage", targets: ["CodexUsageCLI"]),
-]
+var products: [Product] = []
 var targets: [Target] = [
     .target(name: "CodexUsageCore"),
-    .executableTarget(name: "CodexUsageCLI", dependencies: ["CodexUsageCore"]),
     .testTarget(name: "CodexUsageTests", dependencies: ["CodexUsageCore"]),
 ]
 
