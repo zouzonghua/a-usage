@@ -92,7 +92,7 @@ ssh -o ExitOnForwardFailure=yes -L localhost:1455:localhost:1455 user@debian-hos
 
 `cu status` 按账号显示套餐、额度、可用重置次数和订阅到期时间，当前账号前加 `*`。重置和到期时间按系统时区显示，JSON 时间采用带时区偏移的 RFC3339 格式。脚本可继续用 `cu status --json` 获取当前账号的额度。
 
-状态查询在账号和供应商之间并发执行，最多同时运行 4 个查询任务；输出保持原有顺序。凭据续期仍串行保护，明细查询失败会显示 unavailable，不影响其他额度。仅查看单一供应商可使用 `cu status -p codex` 或 `cu status -p antigravity`。
+状态查询在账号和供应商之间并发执行，最多同时运行 4 个查询任务；输出保持原有顺序。Antigravity 已有会话配置时，当前账号与隔离的归档账号并行查询；缺少会话配置则先初始化当前账号。凭据续期仍串行保护，明细查询失败会显示 unavailable，不影响其他额度。仅查看单一供应商可使用 `cu status -p codex` 或 `cu status -p antigravity`。
 
 `cu switch <id>`（及 `cu switch -p antigravity <id>`）切换凭据后，会自动关闭当前用户的 Codex / Antigravity 运行中进程（先发送 `SIGTERM` 等待最多 3 秒，若有残留再以 `SIGKILL` 兜底），避免旧会话继续使用原账号或覆盖凭据。
 

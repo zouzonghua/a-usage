@@ -1,11 +1,13 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -300,5 +302,98 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	}
 	if !strings.HasPrefix(output.String(), "* active@example.test (system)") {
 		t.Fatal("active account was not rendered first")
+	}
+}
+
+// A warm active session must not serialize the saved-account subprocess.
+// The refresh case proves a failed speculative query retries only after the
+// active process actually updates the companion snapshot.
+func TestStatusAntigravityWarmSessionParallel(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refresh=%t", refresh), func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HOME", dir)
+			a := antigravityStore{root: filepath.Join(dir, "store"), activeHome: filepath.Join(dir, "system")}
+			t.Setenv("ANTIGRAVITY_HOME", a.activeHome)
+			t.Setenv("STATUS_TEST_DIR", dir)
+			t.Setenv("REFRESH_SESSION", strconv.FormatBool(refresh))
+			activeToken := []byte(`{"email":"active@example.test","token":"active-original"}`)
+			if err := writeAuth(a.activeTokenPath(), activeToken, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeAuth(filepath.Join(a.activeHome, "settings.json"), []byte("warm"), nil); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := parseAntigravityLogin([]byte(`{"email":"saved@example.test","token":"saved-original"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := a.archive(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exe := filepath.Join(dir, "agy")
+			fake := `#!/bin/sh
+set -eu
+if [ -n "${ANTIGRAVITY_HOME:-}" ]; then
+  touch "$STATUS_TEST_DIR/active-started"
+  i=0
+  while [ ! -f "$STATUS_TEST_DIR/saved-started" ]; do
+    i=$((i+1)); test "$i" -lt 100; sleep 0.02
+  done
+  if [ "$REFRESH_SESSION" = true ]; then
+    printf refreshed > "$ANTIGRAVITY_HOME/settings.json"
+  fi
+else
+  agy="$HOME/.gemini/antigravity-cli"
+  token="$agy/antigravity-oauth-token-unified"
+  grep -q saved-original "$token"
+  case "$(cat "$agy/settings.json")" in
+    warm)
+      touch "$STATUS_TEST_DIR/saved-started"
+      i=0
+      while [ ! -f "$STATUS_TEST_DIR/active-started" ]; do
+        i=$((i+1)); test "$i" -lt 100; sleep 0.02
+      done
+      if [ "$REFRESH_SESSION" = true ]; then
+        echo "session needs refresh" >&2
+        exit 1
+      fi
+      ;;
+    refreshed)
+      test "$REFRESH_SESSION" = true
+      touch "$STATUS_TEST_DIR/retried"
+      ;;
+    *) exit 1 ;;
+  esac
+  printf '%s' '{"email":"saved@example.test","token":"saved-new"}' > "$token"
+fi
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"window":"weekly","remaining_fraction":0.5}]}]}}}'
+`
+			if err := os.WriteFile(exe, []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ANTIGRAVITY_CLI_PATH", exe)
+			var output strings.Builder
+			if err := printAntigravityStatuses(&output, a); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(output.String(), "* active@example.test") ||
+				!strings.Contains(output.String(), "saved@example.test") {
+				t.Fatalf("wrong output: %s", output.String())
+			}
+			current, err := readAuth(a.activeTokenPath())
+			if err != nil || !bytes.Equal(current, activeToken) {
+				t.Fatal("active token changed")
+			}
+			updated, err := readAuth(a.profileTokenPath(id))
+			if err != nil || !strings.Contains(string(updated), "saved-new") {
+				t.Fatal("saved token not updated")
+			}
+			_, err = os.Stat(filepath.Join(dir, "retried"))
+			if (err == nil) != refresh {
+				t.Fatalf("unexpected retry: %v", err)
+			}
+		})
 	}
 }
