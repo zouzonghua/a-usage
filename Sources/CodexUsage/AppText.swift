@@ -97,6 +97,28 @@ struct AppText {
         self.value("关于", "About")
     }
 
+    var installCLI: String { self.value("安装 CLI…", "Install CLI…") }
+    var uninstallCLI: String { self.value("卸载 CLI…", "Uninstall CLI…") }
+    var cliInstalled: String { self.value("CLI 已安装", "CLI installed") }
+    var cliUninstalled: String { self.value("CLI 已卸载", "CLI uninstalled") }
+    var cliOperationFailed: String { self.value("CLI 操作失败", "CLI operation failed") }
+    var cliInstalledMessage: String {
+        self.value("已创建 ~/.local/bin/au。请确保 ~/.local/bin 在 PATH 中。更新应用即可更新命令。",
+                   "Created ~/.local/bin/au. Ensure ~/.local/bin is in PATH. Updating the app also updates the command.")
+    }
+    var cliUninstalledMessage: String {
+        self.value("仅移除了命令链接，应用与账号数据保持不变。",
+                   "Only the command link was removed. The app and account data are unchanged.")
+    }
+    var cliConflictMessage: String {
+        self.value("~/.local/bin/au 已存在且不是本应用的链接，未修改。",
+                   "~/.local/bin/au already exists and does not link to this app. Nothing was changed.")
+    }
+    var cliUnavailableMessage: String {
+        self.value("请将应用移入 Applications 或 ~/Applications 后重新打开，再安装 CLI。",
+                   "Move the app into Applications or ~/Applications, relaunch it, then install the CLI.")
+    }
+
     var quit: String {
         self.value("退出", "Quit")
     }

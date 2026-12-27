@@ -70,14 +70,18 @@ jobs:
         run: |
           test -n "$RELEASE_TAG"
           bash Scripts/package_linux_cli.sh
-          test "$(dist/a-usage-linux --version)" = "$RELEASE_TAG"
-          bash Scripts/test_cli.sh "$PWD/dist/a-usage-linux"
+          test "$(dist/agent-usage-linux --version)" = "$RELEASE_TAG"
+          cmp dist/agent-usage-linux dist/a-usage-linux
+          cmp dist/agent-usage-linux dist/codex-usage-linux
+          bash Scripts/test_cli.sh "$PWD/dist/agent-usage-linux"
 
       - uses: actions/upload-artifact@v4
         if: steps.beta.outputs.skip != 'true'
         with:
           name: linux-cli
           path: |
+            dist/agent-usage-linux
+            dist/agent-usage-linux.sha256
             dist/a-usage-linux
             dist/a-usage-linux.sha256
             dist/codex-usage-linux
@@ -125,7 +129,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dmg="a-usage-${RELEASE_TAG}.dmg"
+          dmg="agent-usage-${RELEASE_TAG}.dmg"
+          bash Scripts/test_macos_cli.sh "$PWD/dist/CodexUsage.app/Contents/MacOS/au-core" "$RELEASE_TAG"
           (
             cd dist
             shasum -a 256 "$dmg" > "$dmg.sha256"
@@ -145,8 +150,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$RELEASE_TAG" \
-            "dist/a-usage-${RELEASE_TAG}.dmg" \
-            "dist/a-usage-${RELEASE_TAG}.dmg.sha256" \
+            "dist/agent-usage-${RELEASE_TAG}.dmg" \
+            "dist/agent-usage-${RELEASE_TAG}.dmg.sha256" \
+            dist/agent-usage-linux \
+            dist/agent-usage-linux.sha256 \
             dist/a-usage-linux \
             dist/a-usage-linux.sha256 \
             dist/codex-usage-linux \
@@ -196,7 +203,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dmg="a-usage-${RELEASE_TAG}.dmg"
+          dmg="agent-usage-${RELEASE_TAG}.dmg"
+          bash Scripts/test_macos_cli.sh "$PWD/dist/CodexUsage.app/Contents/MacOS/au-core" "$RELEASE_TAG"
           (
             cd dist
             shasum -a 256 "$dmg" > "$dmg.sha256"
@@ -229,8 +237,10 @@ jobs:
         run: |
           set -euo pipefail
           assets=(
-            "dist/a-usage-${RELEASE_TAG}.dmg"
-            "dist/a-usage-${RELEASE_TAG}.dmg.sha256"
+            "dist/agent-usage-${RELEASE_TAG}.dmg"
+            "dist/agent-usage-${RELEASE_TAG}.dmg.sha256"
+            dist/agent-usage-linux
+            dist/agent-usage-linux.sha256
             dist/a-usage-linux
             dist/a-usage-linux.sha256
             dist/codex-usage-linux

@@ -14,18 +14,18 @@ struct CodexUpdateCheckerTests {
 
         StubURLProtocol.configure(
             statusCode: 200,
-            data: Data(#"[{"tag_name":"v0.2.0","html_url":"https://github.com/zouzonghua/a-usage/releases/tag/v0.2.0","prerelease":false}]"#.utf8))
+            data: Data(#"[{"tag_name":"v0.2.0","html_url":"https://github.com/zouzonghua/agent-usage/releases/tag/v0.2.0","prerelease":false}]"#.utf8))
         let update = try await checker.check(currentVersion: "v0.1.0-beta.9")
         #expect(update.isUpdateAvailable)
         #expect(update.latestVersion == "v0.2.0")
-        #expect(update.releaseURL.absoluteString == "https://github.com/zouzonghua/a-usage/releases/tag/v0.2.0")
+        #expect(update.releaseURL.absoluteString == "https://github.com/zouzonghua/agent-usage/releases/tag/v0.2.0")
     }
 
     @Test func reportsNoUpdateForTheLatestVersion() async throws {
         let checker = Self.makeChecker()
         StubURLProtocol.configure(
             statusCode: 200,
-            data: Data(#"[{"tag_name":"v0.2.0","html_url":"https://github.com/zouzonghua/a-usage/releases/tag/v0.2.0","prerelease":false}]"#.utf8))
+            data: Data(#"[{"tag_name":"v0.2.0","html_url":"https://github.com/zouzonghua/agent-usage/releases/tag/v0.2.0","prerelease":false}]"#.utf8))
 
         let update = try await checker.check(currentVersion: "0.2.0")
         #expect(!update.isUpdateAvailable)
@@ -35,7 +35,7 @@ struct CodexUpdateCheckerTests {
         let checker = Self.makeChecker()
         StubURLProtocol.configure(
             statusCode: 200,
-            data: Data(#"[{"tag_name":"v0.1.0-beta.9","html_url":"https://github.com/zouzonghua/a-usage/releases/tag/v0.1.0-beta.9","prerelease":true}]"#.utf8))
+            data: Data(#"[{"tag_name":"v0.1.0-beta.9","html_url":"https://github.com/zouzonghua/agent-usage/releases/tag/v0.1.0-beta.9","prerelease":true}]"#.utf8))
 
         let update = try await checker.check(currentVersion: "v0.1.0-beta.8")
         #expect(update.isUpdateAvailable)
@@ -46,7 +46,7 @@ struct CodexUpdateCheckerTests {
         let checker = Self.makeChecker()
         StubURLProtocol.configure(
             statusCode: 200,
-            data: Data(#"[{"tag_name":"v0.1.0-beta.9","html_url":"https://github.com/zouzonghua/a-usage/releases/tag/v0.1.0-beta.9","prerelease":true},{"tag_name":"v0.1.0","html_url":"https://github.com/zouzonghua/a-usage/releases/tag/v0.1.0","prerelease":false}]"#.utf8))
+            data: Data(#"[{"tag_name":"v0.1.0-beta.9","html_url":"https://github.com/zouzonghua/agent-usage/releases/tag/v0.1.0-beta.9","prerelease":true},{"tag_name":"v0.1.0","html_url":"https://github.com/zouzonghua/agent-usage/releases/tag/v0.1.0","prerelease":false}]"#.utf8))
 
         let update = try await checker.check(currentVersion: "v0.1.0-beta.9")
         #expect(update.isUpdateAvailable)

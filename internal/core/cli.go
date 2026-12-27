@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zouzonghua/a-usage/internal/platform"
+	"github.com/zouzonghua/agent-usage/internal/platform"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,8 +21,8 @@ const helpText = `Usage: %s <command> [--provider codex|antigravity]
   import [home-path]    Save a login from auth.json (or agy token dir)
   login [--browser] [id]  Add or reauthorize a login
   remove <id>           Remove a saved login
-  switch <id>           Activate a saved login (closes running sessions)
-  update [--beta] [--check]  Update this executable or check for a release
+  switch <id>           Activate a saved login (restart sessions on macOS)
+  update [--beta] [--check]  Update this executable (Linux only)
   --version             Print the installed version
   help [command]        Show general or command-specific help
 
@@ -38,8 +38,8 @@ var commandHelp = map[string]string{
 	"import":   "import [codex-home]\nImport the directory's auth.json. Defaults to CODEX_HOME or ~/.codex.",
 	"login":    "login [--browser] [id]\nAdd an account without switching, or reauthorize an ID from accounts. Use --browser for browser authorization; the default is a device code.",
 	"remove":   "remove <id>\nRemove a saved login. Switch away from the account first.",
-	"update":   "update [--beta] [--check]\nUse the stable channel by default. Select Beta with --beta or check without installing with --check.",
-	"switch":   "switch <id>\nActivate an ID from accounts and close your running Codex or Antigravity processes (SIGTERM, then SIGKILL fallback after 3s).",
+	"update":   "update [--beta] [--check]\nLinux only. Use the stable channel by default. Select Beta with --beta or check without installing with --check. On macOS, update the app instead.",
+	"switch":   "switch <id>\nActivate an ID from accounts. Linux closes running processes (SIGTERM, then SIGKILL after 3s); on macOS, restart existing sessions manually.",
 }
 
 func Main() {
@@ -74,10 +74,13 @@ func run(name string, args []string) error {
 		fmt.Println(version)
 		return nil
 	}
-	if runtime.GOOS != "linux" {
-		return errors.New("account commands are supported on Linux; use the macOS app on Darwin")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return errors.New("account commands are supported on Linux and macOS")
 	}
 	if command == "update" {
+		if runtime.GOOS == "darwin" {
+			return errors.New("update the macOS app using Check for Updates; the installed CLI uses its bundled binary")
+		}
 		return runUpdate(args[1:])
 	}
 	provider, explicitProvider, commandArgs, err := parseProviderFlag(args)
@@ -102,6 +105,17 @@ func run(name string, args []string) error {
 	}
 	defer lock.Close()
 
+	// The macOS GUI can still read older profile layouts and API-key accounts.
+	// Refuse ambiguous access before any credential mutation. Explicit provider
+	// selection allows a compatible provider to remain usable.
+	if runtime.GOOS == "darwin" && !explicitProvider &&
+		((command == "status" && len(args) == 1) || command == "accounts" ||
+			command == "switch" || command == "remove") {
+		if err := verifySharedLayout(s, ""); err != nil {
+			return err
+		}
+	}
+
 	if !explicitProvider && command == "status" && len(args) == 1 {
 		return printAllProviderStatuses(os.Stdout, s, usageClient)
 	}
@@ -123,6 +137,14 @@ func run(name string, args []string) error {
 		provider = selected
 	}
 
+	if runtime.GOOS == "darwin" {
+		if err := verifySharedLayout(s, provider); err != nil {
+			return err
+		}
+		if command == "remove" {
+			return removeSharedCLIAccount(s, provider, args[1])
+		}
+	}
 	if provider == "antigravity" {
 		return runAntigravityCommand(s, args)
 	}
@@ -168,6 +190,10 @@ func run(name string, args []string) error {
 		account, err := s.activate(args[1])
 		if err != nil {
 			return err
+		}
+		if runtime.GOOS == "darwin" {
+			fmt.Printf("Active file-based login: %s. Restart any existing Codex sessions manually.\n", account.label(args[1]))
+			return nil
 		}
 		if err := platform.CloseCodex(); err != nil {
 			return err

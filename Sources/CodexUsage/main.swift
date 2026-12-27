@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let antigravityStore = AntigravityAuthStore()
     private let antigravityClient = AntigravityUsageClient(helperURL: AppDelegate.goHelperURL)
     private let updateChecker = CodexUpdateChecker()
+    private let cliInstaller = CLIInstaller(appURL: Bundle.main.bundleURL)
     private var statusItem: NSStatusItem!
     private var language = CodexLanguage.load()
     private var selectedProvider: UsageProvider = UsageProvider(
@@ -177,6 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
+
+        let cliInstalled = self.cliInstaller.state == .installed
+        let cliItem = NSMenuItem(title: cliInstalled ? self.text.uninstallCLI : self.text.installCLI,
+                                 action: #selector(toggleCLI), keyEquivalent: "")
+        cliItem.target = self
+        menu.addItem(cliItem)
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(title: self.text.quit, action: #selector(quit), keyEquivalent: "q")
@@ -1037,6 +1044,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.refreshSelectedAccount()
     }
 
+    @objc private func toggleCLI() {
+        let installed = self.cliInstaller.state == .installed
+        do {
+            if installed {
+                try self.cliInstaller.uninstall()
+            } else {
+                try self.cliInstaller.install()
+            }
+            self.rebuildMenu()
+            self.showAlert(title: installed ? self.text.cliUninstalled : self.text.cliInstalled,
+                           message: installed ? self.text.cliUninstalledMessage : self.text.cliInstalledMessage)
+        } catch CLIInstaller.InstallError.conflict {
+            self.showAlert(title: self.text.cliOperationFailed, message: self.text.cliConflictMessage)
+        } catch CLIInstaller.InstallError.unavailable {
+            self.showAlert(title: self.text.cliOperationFailed, message: self.text.cliUnavailableMessage)
+        } catch {
+            self.showAlert(title: self.text.cliOperationFailed, message: error.localizedDescription)
+        }
+    }
+
     @objc private func quit() {
         NSApp.terminate(nil)
     }
@@ -1044,7 +1071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "a-usage",
+            .applicationName: "agent-usage",
             .applicationVersion: Self.appReleaseVersion,
             .credits: NSAttributedString(string: self.text.aboutDescription),
         ])

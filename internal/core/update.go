@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	updateRepo        = "zouzonghua/a-usage"
-	updateAsset       = "a-usage-linux"
-	legacyUpdateAsset = "codex-usage-linux"
+	updateRepo          = "zouzonghua/agent-usage"
+	updateAsset         = "agent-usage-linux"
+	previousUpdateAsset = "a-usage-linux"
+	legacyUpdateAsset   = "codex-usage-linux"
 )
 
 var version = "dev" // Set by the release build.
@@ -132,7 +133,7 @@ func (u updater) latest(beta bool) (releaseVersion, error) {
 			for _, asset := range release.Assets {
 				assets[asset.Name] = true
 			}
-			for _, name := range []string{updateAsset, legacyUpdateAsset} {
+			for _, name := range []string{updateAsset, previousUpdateAsset, legacyUpdateAsset} {
 				if assets[name] && assets[name+".sha256"] {
 					v.asset = name
 					break
@@ -172,7 +173,7 @@ func (u updater) replace(path string, running os.FileInfo, release releaseVersio
 		return errors.New("update target is not a regular executable")
 	}
 
-	if release.asset != updateAsset && release.asset != legacyUpdateAsset {
+	if release.asset != updateAsset && release.asset != previousUpdateAsset && release.asset != legacyUpdateAsset {
 		return errors.New("invalid update asset")
 	}
 	url := u.downloads + "/" + release.tag + "/" + release.asset

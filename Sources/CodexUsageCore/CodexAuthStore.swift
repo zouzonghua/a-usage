@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import Darwin
+#endif
 
 public final class CodexAccountStore {
     private struct SavedAccount: Codable, Equatable {
@@ -107,6 +110,14 @@ public final class CodexAccountStore {
 
     public func synchronizeSystemCredentials() throws {
         let systemURL = self.systemHomeURL.appendingPathComponent("auth.json")
+        #if os(macOS)
+        // The CLI and Go bridge use a POSIX record lock on the same store.
+        // If they are busy, defer this opportunistic sync to the next refresh;
+        // never block the menu bar while a user authorizes a CLI login.
+        guard self.fileManager.fileExists(atPath: systemURL.path),
+              let lock = try self.tryCredentialLock() else { return }
+        defer { _ = Darwin.close(lock) }
+        #endif
         guard let systemData = try? Data(contentsOf: systemURL),
               let systemCredentials = try? Self.parseCredentials(data: systemData) else { return }
         let matches = self.managedAccounts().filter { Self.sameIdentity($0.identity, systemCredentials.identity) }
@@ -134,6 +145,31 @@ public final class CodexAccountStore {
             try self.writePrivate(newestData, to: URL(fileURLWithPath: saved.homePath).appendingPathComponent("auth.json"))
         }
     }
+
+    #if os(macOS)
+    private func tryCredentialLock() throws -> Int32? {
+        try self.fileManager.createDirectory(at: self.applicationSupportURL, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+        let path = self.applicationSupportURL.appendingPathComponent("credentials.lock").path
+        let fd = path.withCString { Darwin.open($0, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600)) }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var keep = false
+        defer { if !keep { _ = Darwin.close(fd) } }
+        var info = stat()
+        guard Darwin.fstat(fd, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { throw POSIXError(.EINVAL) }
+        var lock = flock()
+        lock.l_type = Int16(F_WRLCK)
+        lock.l_whence = Int16(SEEK_SET)
+        if Darwin.fcntl(fd, F_SETLK, &lock) != 0 {
+            let code = errno
+            if code == EACCES || code == EAGAIN { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        keep = true
+        return fd
+    }
+    #endif
 
     public func credentials(for account: CodexAccount) throws -> CodexCredentials {
         let url = URL(fileURLWithPath: account.homePath, isDirectory: true)
