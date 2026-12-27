@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -182,17 +184,20 @@ func TestStatusQueriesCurrentAndSavedAccounts(t *testing.T) {
 	}
 
 	var queried []string
+	var queriedMu sync.Mutex
 	client := &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
 		token := request.Header.Get("Authorization")
 		account := token[strings.LastIndex(token, ".")+1:]
 		if request.Header.Get("ChatGPT-Account-Id") != "workspace" {
-			t.Fatal("missing account workspace")
+			return nil, fmt.Errorf("missing account workspace")
 		}
 		status := http.StatusOK
 		var body string
 		switch request.URL.Path {
 		case "/backend-api/wham/usage":
+			queriedMu.Lock()
 			queried = append(queried, account)
+			queriedMu.Unlock()
 			if account == "active" {
 				status = http.StatusForbidden
 			}
@@ -201,11 +206,11 @@ func TestStatusQueriesCurrentAndSavedAccounts(t *testing.T) {
 			body = `{"available_count":1,"credits":[{"status":"available"},{"status":"available"},{"status":"used"}]}`
 		case "/backend-api/subscriptions":
 			if request.URL.Query().Get("account_id") != "workspace" {
-				t.Fatal("missing subscription workspace")
+				return nil, fmt.Errorf("missing subscription workspace")
 			}
 			body = `{"active_until":"2027-01-15T08:00:00.123Z"}`
 		default:
-			t.Fatal("unexpected quota endpoint")
+			return nil, fmt.Errorf("unexpected quota endpoint")
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
@@ -225,6 +230,7 @@ func TestStatusQueriesCurrentAndSavedAccounts(t *testing.T) {
 		}
 	}
 
+	sort.Strings(queried)
 	if strings.Join(queried, ",") != "active,saved" || err == nil || err.Error() != "quota unavailable for 1 of 2 accounts" {
 		t.Fatalf("unexpected queried accounts or result: %v, %v", queried, err)
 	}

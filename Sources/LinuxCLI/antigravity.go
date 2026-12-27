@@ -573,38 +573,6 @@ func fetchAntigravityStatusForAccount(a antigravityStore, account savedAntigravi
 	return status, nil
 }
 
-func printAntigravityStatuses(output io.Writer, a antigravityStore) error {
-	accounts, err := a.listedAccounts()
-	if err != nil {
-		return err
-	}
-	if len(accounts) == 0 {
-		_, err := parseAntigravityLogin(nil)
-		return err
-	}
-	failed := 0
-	for index, account := range accounts {
-		if index > 0 {
-			fmt.Fprintln(output)
-		}
-		fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
-		status, err := fetchAntigravityStatusForAccount(a, account)
-		if err != nil {
-			fmt.Fprintf(output, "  Quota unavailable: %v\n", err)
-			failed++
-			continue
-		}
-		now := time.Now()
-		for _, w := range status.Windows {
-			printQuotaLine(output, "  "+w.Label, w.Remaining, w.ResetAt, now)
-		}
-	}
-	if failed != 0 {
-		return fmt.Errorf("quota unavailable for %d of %d Antigravity accounts", failed, len(accounts))
-	}
-	return nil
-}
-
 func printAntigravityAccounts(output io.Writer, a antigravityStore) error {
 	accounts, err := a.listedAccounts()
 	if err != nil {

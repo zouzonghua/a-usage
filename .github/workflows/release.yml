@@ -58,6 +58,11 @@ jobs:
           go-version-file: Sources/LinuxCLI/go.mod
           cache: false
 
+      - name: Test Linux CLI before packaging
+        if: steps.beta.outputs.skip != 'true'
+        working-directory: Sources/LinuxCLI
+        run: go test ./...
+
       - name: Package and verify Linux CLI
         if: steps.beta.outputs.skip != 'true'
         env:
