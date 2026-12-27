@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           bash Scripts/test_cli.sh "$PWD/dist/agent-usage-linux"
 
-      - name: Verify SIGTERM switching in an isolated Linux PID namespace
+      - name: Verify scoped Codex shutdown and Antigravity process cleanup
         run: sudo unshare --fork --pid --mount-proc bash Scripts/test_close_codex.sh "$PWD/dist/agent-usage-linux"
 
       - name: Verify UUID routing and concise help

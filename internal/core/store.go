@@ -303,9 +303,68 @@ func (s store) activate(id string) (login, error) {
 }
 
 func (s store) activateChecked(id string, expected []byte) (login, error) {
+	return s.activateAgainst(id, expected, nil)
+}
+
+// Quiesce the old account before activation so daemon shutdown cannot overwrite
+// the new login. Preserve any final refresh of the same outgoing identity.
+func (s store) switchCodexSafely(id string, quiesce func(string) error) (login, bool, error) {
+	before, err := readAuth(s.active)
+	if err != nil {
+		return login{}, false, err
+	}
+	if id == "system" {
+		account, err := parseLogin(before)
+		return account, false, err
+	}
+	target, err := s.savedByID(id)
+	if err != nil {
+		return login{}, false, err
+	}
+	var old login
+	if before != nil {
+		old, err = parseLogin(before)
+		if err != nil {
+			return login{}, false, err
+		}
+		if old.matches(target) {
+			return old, false, nil
+		}
+		if old.workspace == "" || (old.user == "" && old.email == "") {
+			return login{}, false, errors.New("cannot identify current Codex login; credentials unchanged")
+		}
+	}
+	if target.workspace == "" || (target.user == "" && target.email == "") {
+		return login{}, false, errors.New("cannot identify selected Codex login; credentials unchanged")
+	}
+	// Stop the exact credential home, including any recently started daemon.
+	if err := quiesce(filepath.Dir(s.active)); err != nil {
+		return login{}, false, err
+	}
+	latest, err := readAuth(s.active)
+	if err != nil {
+		return login{}, false, err
+	}
+	if (latest == nil) != (before == nil) {
+		return login{}, false, errors.New("current login changed during shutdown; retry")
+	}
+	if latest != nil {
+		refreshed, err := parseLogin(latest)
+		if err != nil || !old.matches(refreshed) {
+			return login{}, false, errors.New("current login changed during shutdown; retry")
+		}
+	}
+	activated, err := s.activateAgainst(id, target.data, &latest)
+	return activated, err == nil, err
+}
+
+func (s store) activateAgainst(id string, expected []byte, expectedCurrent *[]byte) (login, error) {
 	current, err := readAuth(s.active)
 	if err != nil {
 		return login{}, err
+	}
+	if expectedCurrent != nil && ((current == nil) != (*expectedCurrent == nil) || !bytes.Equal(current, *expectedCurrent)) {
+		return login{}, errors.New("credentials changed during the operation; retry")
 	}
 	if id == "system" {
 		return parseLogin(current)

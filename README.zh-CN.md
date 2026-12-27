@@ -34,7 +34,7 @@ au update  # 仅 Linux
 
 已保存的 UUID 自动识别供应商。更多命令见 `au --help` 或 `au <command> --help`。
 
-Codex 需要 OAuth 文件凭据（`cli_auth_credentials_store = "file"`），Antigravity 需要 `agy`。Linux 切换账号会关闭当前会话，macOS 则需手动重启会话。旧版不兼容账号仍可通过 macOS 应用管理。
+Codex 需要 OAuth 文件凭据（`cli_auth_credentials_store = "file"`），Antigravity 需要 `agy`。Linux 切换 Codex 前停止对应 daemon（可能中断任务）；若仍有会话打开，请正常退出后重试。Antigravity 会关闭其进程。macOS 需手动重启会话。旧版不兼容账号仍可通过 macOS 应用管理。
 
 ## 开发
 

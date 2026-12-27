@@ -34,7 +34,7 @@ au update  # Linux only
 
 Saved UUIDs select the provider automatically. See `au --help` or `au <command> --help`.
 
-Codex requires OAuth file credentials (`cli_auth_credentials_store = "file"`); Antigravity requires `agy`. Switching accounts closes running sessions on Linux; on macOS, restart them manually. Unsupported legacy accounts remain available in the macOS app.
+Codex requires OAuth file credentials (`cli_auth_credentials_store = "file"`); Antigravity requires `agy`. On Linux, Codex switch stops its managed daemon before replacing credentials (may interrupt work); if sessions remain open, exit normally and retry. Antigravity closes its processes. On macOS, restart sessions manually. Unsupported legacy accounts remain available in the macOS app.
 
 ## Development
 

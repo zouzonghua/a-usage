@@ -37,7 +37,7 @@ var commandHelp = map[string]string{
 	"login":    "login [--browser] [id]\nChoose a provider interactively or pass -p. Codex uses device authorization by default; use --browser for browser login or [id] to reauthorize. Antigravity can use --no-browser.",
 	"remove":   "remove <id>\nAutomatically find the provider from a saved account UUID. Pass -p if the UUID belongs to both providers. Switch away from the account before removing it.",
 	"update":   "update [--beta] [--check]\nLinux only. Use the stable channel by default. Select Beta with --beta or check without installing with --check. On macOS, update the app instead.",
-	"switch":   "switch <id>\nAutomatically find the provider from a saved account UUID (case-insensitive). Only that provider's active login changes. Pass -p if the UUID belongs to both providers. system selects the current login of the selected provider (Codex by default). Linux closes that provider's running processes (SIGTERM, then SIGKILL after 3s); on macOS, restart existing sessions manually.",
+	"switch":   "switch <id>\nAutomatically find the provider from a saved account UUID (case-insensitive). Only that provider's active login changes. Pass -p if the UUID belongs to both providers. system selects the current login of the selected provider (Codex by default). Linux Codex stops its scoped managed daemon first and refuses to replace credentials if sessions remain open. Antigravity closes its processes (SIGTERM, then SIGKILL after 3s). On macOS, restart existing sessions manually.",
 	"help":     "help [command]\nShow general help or a command's help. You can also use <command> --help.",
 }
 
@@ -182,6 +182,18 @@ func run(name string, args []string) error {
 	case "remove":
 		return s.removeSaved(args[1])
 	case "switch":
+		if runtime.GOOS == "linux" {
+			account, changed, err := s.switchCodexSafely(args[1], platform.QuiesceCodex)
+			if err != nil {
+				return err
+			}
+			if !changed {
+				fmt.Printf("Already active: %s.\n", account.label(args[1]))
+				return nil
+			}
+			fmt.Printf("Active file-based login: %s. Start a new Codex session.\n", account.label(args[1]))
+			return nil
+		}
 		if err := s.switchTargetAvailable(args[1]); err != nil {
 			return err
 		}
@@ -192,9 +204,6 @@ func run(name string, args []string) error {
 		if runtime.GOOS == "darwin" {
 			fmt.Printf("Active file-based login: %s. Restart any existing Codex sessions manually.\n", account.label(args[1]))
 			return nil
-		}
-		if err := platform.CloseCodex(); err != nil {
-			return err
 		}
 		fmt.Printf("Active file-based login: %s. Start a new Codex session.\n", account.label(args[1]))
 	}
