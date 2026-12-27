@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.6.0](https://github.com/zouzonghua/agent-usage/compare/v0.5.1...v0.6.0) (2026-12-27)
+
+
+### Features
+
+* install macOS CLI and rename agent-usage ([#57](https://github.com/zouzonghua/agent-usage/issues/57)) ([60dc800](https://github.com/zouzonghua/agent-usage/commit/60dc800a66de213d94359ddb56bd77aefda619a0))
+* progressive terminal status loading ([#55](https://github.com/zouzonghua/agent-usage/issues/55)) ([1b82af6](https://github.com/zouzonghua/agent-usage/commit/1b82af65141b808abedfe0eb4937b4dc306fab43))
+* switch/remove 按账号 ID 自动识别供应商并聚合展示 accounts ([#50](https://github.com/zouzonghua/agent-usage/issues/50)) ([f7dfc4d](https://github.com/zouzonghua/agent-usage/commit/f7dfc4d13e82f28d14740455bbcc2a31b09c2330))
+* 切换账号时默认关闭旧 Codex 与 Antigravity 进程 ([#48](https://github.com/zouzonghua/agent-usage/issues/48)) ([bdc1db3](https://github.com/zouzonghua/agent-usage/commit/bdc1db3a020272212ca78c288a2d63d37ac108fa))
+* 展示账号套餐与订阅状态 ([#41](https://github.com/zouzonghua/agent-usage/issues/41)) ([b0d4d22](https://github.com/zouzonghua/agent-usage/commit/b0d4d22861011243e34a1a5ab6871093ad8250fd))
+* 支持 Antigravity (agy) 多账号管理与切换 ([#45](https://github.com/zouzonghua/agent-usage/issues/45)) ([89627a2](https://github.com/zouzonghua/agent-usage/commit/89627a2011789b1ea068069aade25fdca41729c4))
+* 支持 status 聚合展示所有供应商账号与额度进度条 ([#44](https://github.com/zouzonghua/agent-usage/issues/44)) ([66f2db0](https://github.com/zouzonghua/agent-usage/commit/66f2db0a23b690dadc1d97b10060a38b1c5a16e2))
+* 支持切换账号前关闭 Codex 会话 ([#39](https://github.com/zouzonghua/agent-usage/issues/39)) ([58ca82c](https://github.com/zouzonghua/agent-usage/commit/58ca82c918031181b75c199008c2712ab7655bd6))
+* 新增 Antigravity (agy CLI) 供应商支持 ([#43](https://github.com/zouzonghua/agent-usage/issues/43)) ([500731b](https://github.com/zouzonghua/agent-usage/commit/500731b4292e5321547012294dc91f025377fec5))
+* 新增 Gemini 供应商支持及双端多账号管理 ([#42](https://github.com/zouzonghua/agent-usage/issues/42)) ([40c42af](https://github.com/zouzonghua/agent-usage/commit/40c42af1d41e5152b89a99d60c3f088e13a1f9a5))
+* 显示所有 Codex 账号额度 ([#38](https://github.com/zouzonghua/agent-usage/issues/38)) ([7aa8575](https://github.com/zouzonghua/agent-usage/commit/7aa85751041c34f3e4ff6659ba1c6a6c9d779999))
+* 精简供应商为 Codex/Antigravity 并支持交互登录与多账号隔离查询 ([#46](https://github.com/zouzonghua/agent-usage/issues/46)) ([a1ccfc9](https://github.com/zouzonghua/agent-usage/commit/a1ccfc90b14c67dbfea9462a1142adf8ab24230a))
+
+
+### Bug Fixes
+
+* route account UUIDs by ownership and simplify help ([#58](https://github.com/zouzonghua/agent-usage/issues/58)) ([c04afa9](https://github.com/zouzonghua/agent-usage/commit/c04afa926494fc69e67cc602511c1171dbceebaa))
+* stop the scoped Codex daemon before changing credentials ([#59](https://github.com/zouzonghua/agent-usage/issues/59)) ([1423eee](https://github.com/zouzonghua/agent-usage/commit/1423eee6bc15d81d7f196b9639da52e458656fb9))
+* 兼容 antigravity-oauth-token 旧凭据文件名并优化 status 分组样式 ([#49](https://github.com/zouzonghua/agent-usage/issues/49)) ([f7bb97a](https://github.com/zouzonghua/agent-usage/commit/f7bb97aa8d17c93120787fe04a56febf9d8a7eef))
+* 省略未使用配额的未知重置时间并按模型组排序 Antigravity 窗口 ([#47](https://github.com/zouzonghua/agent-usage/issues/47)) ([61f255c](https://github.com/zouzonghua/agent-usage/commit/61f255c5c6b1942f876df1ee3d2db7cdf6b0e05e))
+
+
+### Performance Improvements
+
+* parallelize warm Antigravity account queries ([#54](https://github.com/zouzonghua/agent-usage/issues/54)) ([6629957](https://github.com/zouzonghua/agent-usage/commit/662995762082bf4b771249b8ca201949f6e0415e))
+* 并发查询 Linux CLI 多账号额度 ([#51](https://github.com/zouzonghua/agent-usage/issues/51)) ([339eca3](https://github.com/zouzonghua/agent-usage/commit/339eca39ef1e4ee594eeee1aba998043238e79d2))
+
 ## [0.5.1](https://github.com/zouzonghua/codex-usage/compare/v0.5.0...v0.5.1) (2026-11-30)
 
 
