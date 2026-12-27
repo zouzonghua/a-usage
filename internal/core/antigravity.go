@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zouzonghua/a-usage/internal/platform"
+	"github.com/zouzonghua/agent-usage/internal/platform"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -702,6 +703,10 @@ func runAntigravityCommand(codexStore store, args []string) error {
 		login, err := a.activate(args[1])
 		if err != nil {
 			return err
+		}
+		if runtime.GOOS == "darwin" {
+			fmt.Printf("Active Antigravity login: %s. Restart any existing agy sessions manually.\n", login.label(args[1]))
+			return nil
 		}
 		if err := platform.CloseAgy(); err != nil {
 			return err

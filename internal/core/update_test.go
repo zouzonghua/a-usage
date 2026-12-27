@@ -68,9 +68,11 @@ func TestUpdateChannelsAndCheck(t *testing.T) {
 func TestUpdateAssetNameCompatibility(t *testing.T) {
 	client := updateTestClient(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `[
-			{"tag_name":"v1.4.0","assets":[{"name":"a-usage-linux"}]},
+			{"tag_name":"v1.5.0","assets":[{"name":"agent-usage-linux"}]},
+			{"tag_name":"v1.4.0","assets":[{"name":"agent-usage-linux"},{"name":"agent-usage-linux.sha256"},{"name":"a-usage-linux"},{"name":"a-usage-linux.sha256"}]},
 			{"tag_name":"v1.3.0","assets":[{"name":"a-usage-linux"},{"name":"a-usage-linux.sha256"},{"name":"codex-usage-linux"},{"name":"codex-usage-linux.sha256"}]},
-			{"tag_name":"v1.5.0-beta.1","prerelease":true,"assets":[{"name":"codex-usage-linux"},{"name":"codex-usage-linux.sha256"}]}
+			{"tag_name":"v1.5.0-beta.1","prerelease":true,"assets":[{"name":"codex-usage-linux"},{"name":"codex-usage-linux.sha256"}]},
+			{"tag_name":"v1.5.0-beta.2","prerelease":true,"assets":[{"name":"a-usage-linux"},{"name":"a-usage-linux.sha256"}]}
 		]`)
 	})
 	u := updater{client: client, api: "https://fixture.test/releases"}
@@ -78,8 +80,8 @@ func TestUpdateAssetNameCompatibility(t *testing.T) {
 		beta       bool
 		tag, asset string
 	}{
-		{false, "v1.3.0", updateAsset},
-		{true, "v1.5.0-beta.1", legacyUpdateAsset},
+		{false, "v1.4.0", updateAsset},
+		{true, "v1.5.0-beta.2", previousUpdateAsset},
 	} {
 		got, err := u.latest(test.beta)
 		if err != nil || got.tag != test.tag || got.asset != test.asset {
@@ -98,6 +100,7 @@ func TestUpdateReplace(t *testing.T) {
 	}{
 		{name: "success legacy asset", payload: valid},
 		{name: "success new asset", asset: updateAsset, payload: valid},
+		{name: "success previous asset", asset: previousUpdateAsset, payload: valid},
 		{name: "checksum mismatch", payload: valid, badDigest: true, wantError: "SHA256"},
 		{name: "non-ELF", payload: []byte("#!/bin/sh\n"), wantError: "ELF"},
 		{name: "download failure", downloadFails: true, wantError: "HTTP 503"},
