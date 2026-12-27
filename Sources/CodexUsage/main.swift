@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try await CodexCLI(helperURL: AppDelegate.goHelperURL).refreshCredentials(at: home)
     })
     private static let goHelperURL = Bundle.main.bundleURL.pathExtension == "app"
-        ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cu-core") : nil
+        ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/au-core") : nil
     private let usageClient = CodexUsageClient(helperURL: AppDelegate.goHelperURL)
     private let antigravityStore = AntigravityAuthStore()
     private let antigravityClient = AntigravityUsageClient(helperURL: AppDelegate.goHelperURL)
@@ -1044,7 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "CodexUsage",
+            .applicationName: "a-usage",
             .applicationVersion: Self.appReleaseVersion,
             .credits: NSAttributedString(string: self.text.aboutDescription),
         ])

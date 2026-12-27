@@ -70,14 +70,16 @@ jobs:
         run: |
           test -n "$RELEASE_TAG"
           bash Scripts/package_linux_cli.sh
-          test "$(dist/codex-usage-linux --version)" = "$RELEASE_TAG"
-          bash Scripts/test_cli.sh "$PWD/dist/codex-usage-linux"
+          test "$(dist/a-usage-linux --version)" = "$RELEASE_TAG"
+          bash Scripts/test_cli.sh "$PWD/dist/a-usage-linux"
 
       - uses: actions/upload-artifact@v4
         if: steps.beta.outputs.skip != 'true'
         with:
           name: linux-cli
           path: |
+            dist/a-usage-linux
+            dist/a-usage-linux.sha256
             dist/codex-usage-linux
             dist/codex-usage-linux.sha256
           if-no-files-found: error
@@ -123,7 +125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dmg="CodexUsage-${RELEASE_TAG}.dmg"
+          dmg="a-usage-${RELEASE_TAG}.dmg"
           (
             cd dist
             shasum -a 256 "$dmg" > "$dmg.sha256"
@@ -143,8 +145,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$RELEASE_TAG" \
-            "dist/CodexUsage-${RELEASE_TAG}.dmg" \
-            "dist/CodexUsage-${RELEASE_TAG}.dmg.sha256" \
+            "dist/a-usage-${RELEASE_TAG}.dmg" \
+            "dist/a-usage-${RELEASE_TAG}.dmg.sha256" \
+            dist/a-usage-linux \
+            dist/a-usage-linux.sha256 \
             dist/codex-usage-linux \
             dist/codex-usage-linux.sha256 \
             --clobber
@@ -192,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dmg="CodexUsage-${RELEASE_TAG}.dmg"
+          dmg="a-usage-${RELEASE_TAG}.dmg"
           (
             cd dist
             shasum -a 256 "$dmg" > "$dmg.sha256"
@@ -225,8 +229,10 @@ jobs:
         run: |
           set -euo pipefail
           assets=(
-            "dist/CodexUsage-${RELEASE_TAG}.dmg"
-            "dist/CodexUsage-${RELEASE_TAG}.dmg.sha256"
+            "dist/a-usage-${RELEASE_TAG}.dmg"
+            "dist/a-usage-${RELEASE_TAG}.dmg.sha256"
+            dist/a-usage-linux
+            dist/a-usage-linux.sha256
             dist/codex-usage-linux
             dist/codex-usage-linux.sha256
           )

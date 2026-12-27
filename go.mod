@@ -1,3 +1,3 @@
-module github.com/zouzonghua/codex-usage
+module github.com/zouzonghua/a-usage
 
 go 1.24.0

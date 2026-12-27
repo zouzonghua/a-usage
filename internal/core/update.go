@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	updateRepo  = "zouzonghua/codex-usage"
-	updateAsset = "codex-usage-linux"
+	updateRepo        = "zouzonghua/a-usage"
+	updateAsset       = "a-usage-linux"
+	legacyUpdateAsset = "codex-usage-linux"
 )
 
 var version = "dev" // Set by the release build.
@@ -30,6 +31,7 @@ var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9
 
 type releaseVersion struct {
 	tag     string
+	asset   string
 	numbers [4]uint64
 	beta    bool
 }
@@ -126,12 +128,17 @@ func (u updater) latest(beta bool) (releaseVersion, error) {
 			if !ok || release.Draft || release.Beta != beta || v.beta != beta {
 				continue
 			}
-			var binary, checksum bool
+			assets := make(map[string]bool, len(release.Assets))
 			for _, asset := range release.Assets {
-				binary = binary || asset.Name == updateAsset
-				checksum = checksum || asset.Name == updateAsset+".sha256"
+				assets[asset.Name] = true
 			}
-			if binary && checksum && (latest.tag == "" || v.newerThan(latest)) {
+			for _, name := range []string{updateAsset, legacyUpdateAsset} {
+				if assets[name] && assets[name+".sha256"] {
+					v.asset = name
+					break
+				}
+			}
+			if v.asset != "" && (latest.tag == "" || v.newerThan(latest)) {
 				latest = v
 			}
 		}
@@ -165,7 +172,10 @@ func (u updater) replace(path string, running os.FileInfo, release releaseVersio
 		return errors.New("update target is not a regular executable")
 	}
 
-	url := u.downloads + "/" + release.tag + "/" + updateAsset
+	if release.asset != updateAsset && release.asset != legacyUpdateAsset {
+		return errors.New("invalid update asset")
+	}
+	url := u.downloads + "/" + release.tag + "/" + release.asset
 	checksum, err := u.open(url + ".sha256")
 	if err != nil {
 		return err
@@ -176,7 +186,7 @@ func (u updater) replace(path string, running os.FileInfo, release releaseVersio
 		return err
 	}
 	fields := strings.Fields(string(raw))
-	if len(raw) > 4096 || len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != updateAsset {
+	if len(raw) > 4096 || len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != release.asset {
 		return errors.New("invalid SHA256 file")
 	}
 	expected, err := hex.DecodeString(fields[0])
@@ -184,7 +194,7 @@ func (u updater) replace(path string, running os.FileInfo, release releaseVersio
 		return errors.New("invalid SHA256 digest")
 	}
 
-	staged, err := os.CreateTemp(filepath.Dir(path), ".cu-update-")
+	staged, err := os.CreateTemp(filepath.Dir(path), ".au-update-")
 	if err != nil {
 		return err
 	}

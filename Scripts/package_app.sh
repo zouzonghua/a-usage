@@ -10,7 +10,7 @@ bin_dir="${BIN_DIR:-$(swift build -c "$build_configuration" --show-bin-path)}"
 dist_dir="${DIST_DIR:-$project_root/dist}"
 app_dir="$dist_dir/CodexUsage.app"
 dmg_staging_dir="$dist_dir/CodexUsage-dmg"
-dmg_path="$dist_dir/CodexUsage-$artifact_label.dmg"
+dmg_path="$dist_dir/a-usage-$artifact_label.dmg"
 
 if [[ ! "$artifact_label" =~ ^[A-Za-z0-9._-]+$ ]]; then
     echo "Invalid artifact label: $artifact_label" >&2
@@ -34,11 +34,11 @@ esac
 (
     cd "$project_root"
     CGO_ENABLED=0 GOOS=darwin GOARCH="$helper_arch" go build -trimpath \
-        -ldflags="-s -w -X github.com/zouzonghua/codex-usage/internal/core.version=$artifact_label" \
-        -o "$app_dir/Contents/MacOS/cu-core" ./cmd/cu
+        -ldflags="-s -w -X github.com/zouzonghua/a-usage/internal/core.version=$artifact_label" \
+        -o "$app_dir/Contents/MacOS/au-core" ./cmd/au
 )
-test -x "$app_dir/Contents/MacOS/cu-core"
-"$app_dir/Contents/MacOS/cu-core" --version
+test -x "$app_dir/Contents/MacOS/au-core"
+"$app_dir/Contents/MacOS/au-core" --version
 cp "$project_root/Resources/Info.plist" "$app_dir/Contents/Info.plist"
 xcrun actool \
     "$project_root/Resources/Assets.xcassets" \
@@ -73,7 +73,7 @@ mkdir -p "$dmg_staging_dir"
 ditto "$app_dir" "$dmg_staging_dir/CodexUsage.app"
 ln -s /Applications "$dmg_staging_dir/Applications"
 /usr/bin/hdiutil create \
-    -volname "CodexUsage" \
+    -volname "a-usage" \
     -srcfolder "$dmg_staging_dir" \
     -ov \
     -format UDZO \

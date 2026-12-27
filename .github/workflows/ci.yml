@@ -37,8 +37,8 @@ jobs:
 
       - name: Run tests with the real Go helper
         run: |
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cu-core-test" ./cmd/cu
-          CU_TEST_HELPER_PATH="$RUNNER_TEMP/cu-core-test" swift test
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/au-core-test" ./cmd/au
+          CU_TEST_HELPER_PATH="$RUNNER_TEMP/au-core-test" swift test
 
       - name: Build release binary
         run: swift build -c release
@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           BIN_DIR="$(swift build -c release --show-bin-path)" ./Scripts/package_app.sh
-          test -f "$DIST_DIR/CodexUsage-ci.dmg"
+          test -f "$DIST_DIR/a-usage-ci.dmg"
 
   linux:
     name: Linux CLI
@@ -72,13 +72,13 @@ jobs:
           RELEASE_TAG: v0.0.0-beta.1
         run: |
           bash Scripts/package_linux_cli.sh
-          test "$(dist/codex-usage-linux --version)" = "$RELEASE_TAG"
+          test "$(dist/a-usage-linux --version)" = "$RELEASE_TAG"
 
       - name: Verify CLI with isolated credentials
         shell: bash
         run: |
           set -euo pipefail
-          bash Scripts/test_cli.sh "$PWD/dist/codex-usage-linux"
+          bash Scripts/test_cli.sh "$PWD/dist/a-usage-linux"
 
       - name: Verify SIGTERM switching in an isolated Linux PID namespace
-        run: sudo unshare --fork --pid --mount-proc bash Scripts/test_close_codex.sh "$PWD/dist/codex-usage-linux"
+        run: sudo unshare --fork --pid --mount-proc bash Scripts/test_close_codex.sh "$PWD/dist/a-usage-linux"

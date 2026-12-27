@@ -65,20 +65,48 @@ func TestUpdateChannelsAndCheck(t *testing.T) {
 	}
 }
 
+func TestUpdateAssetNameCompatibility(t *testing.T) {
+	client := updateTestClient(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[
+			{"tag_name":"v1.4.0","assets":[{"name":"a-usage-linux"}]},
+			{"tag_name":"v1.3.0","assets":[{"name":"a-usage-linux"},{"name":"a-usage-linux.sha256"},{"name":"codex-usage-linux"},{"name":"codex-usage-linux.sha256"}]},
+			{"tag_name":"v1.5.0-beta.1","prerelease":true,"assets":[{"name":"codex-usage-linux"},{"name":"codex-usage-linux.sha256"}]}
+		]`)
+	})
+	u := updater{client: client, api: "https://fixture.test/releases"}
+	for _, test := range []struct {
+		beta       bool
+		tag, asset string
+	}{
+		{false, "v1.3.0", updateAsset},
+		{true, "v1.5.0-beta.1", legacyUpdateAsset},
+	} {
+		got, err := u.latest(test.beta)
+		if err != nil || got.tag != test.tag || got.asset != test.asset {
+			t.Fatalf("wrong update asset: %+v %v", got, err)
+		}
+	}
+}
+
 func TestUpdateReplace(t *testing.T) {
 	valid := makeELF()
 	for _, test := range []struct {
-		name                     string
+		name, asset              string
 		payload                  []byte
 		badDigest, downloadFails bool
 		wantError                string
 	}{
-		{name: "success", payload: valid},
+		{name: "success legacy asset", payload: valid},
+		{name: "success new asset", asset: updateAsset, payload: valid},
 		{name: "checksum mismatch", payload: valid, badDigest: true, wantError: "SHA256"},
 		{name: "non-ELF", payload: []byte("#!/bin/sh\n"), wantError: "ELF"},
 		{name: "download failure", downloadFails: true, wantError: "HTTP 503"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			asset := test.asset
+			if asset == "" {
+				asset = legacyUpdateAsset
+			}
 			dir := t.TempDir()
 			authDir := t.TempDir()
 			t.Setenv("CODEX_HOME", authDir)
@@ -99,13 +127,13 @@ func TestUpdateReplace(t *testing.T) {
 			}
 			client := updateTestClient(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/download/v1.1.0/codex-usage-linux.sha256":
+				case "/download/v1.1.0/" + asset + ".sha256":
 					digest := sha256.Sum256(test.payload)
 					if test.badDigest {
 						digest[0] ^= 1
 					}
-					fmt.Fprintf(w, "%x  codex-usage-linux\n", digest)
-				case "/download/v1.1.0/codex-usage-linux":
+					fmt.Fprintf(w, "%x  %s\n", digest, asset)
+				case "/download/v1.1.0/" + asset:
 					if test.downloadFails {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
@@ -118,6 +146,7 @@ func TestUpdateReplace(t *testing.T) {
 			})
 			u := updater{client: client, downloads: "https://fixture.test/download"}
 			release, _ := parseReleaseVersion("v1.1.0")
+			release.asset = asset
 			err = u.replace(path, original, release)
 			want := test.payload
 			if test.wantError != "" {
