@@ -25,6 +25,20 @@ fi
 rm -rf "$app_dir" "$dmg_staging_dir" "$dmg_path"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$bin_dir/CodexUsage" "$app_dir/Contents/MacOS/CodexUsage"
+# Package the same Go quota client used by the Linux CLI, as a local helper.
+case "$(uname -m)" in
+    arm64) helper_arch=arm64 ;;
+    x86_64) helper_arch=amd64 ;;
+    *) echo "Unsupported macOS architecture" >&2; exit 1 ;;
+esac
+(
+    cd "$project_root"
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$helper_arch" go build -trimpath \
+        -ldflags="-s -w -X github.com/zouzonghua/codex-usage/internal/core.version=$artifact_label" \
+        -o "$app_dir/Contents/MacOS/cu-core" ./cmd/cu
+)
+test -x "$app_dir/Contents/MacOS/cu-core"
+"$app_dir/Contents/MacOS/cu-core" --version
 cp "$project_root/Resources/Info.plist" "$app_dir/Contents/Info.plist"
 xcrun actool \
     "$project_root/Resources/Assets.xcassets" \

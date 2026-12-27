@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zouzonghua/codex-usage/internal/platform"
 	"io"
 	"os"
 	"os/exec"
@@ -636,7 +637,7 @@ func runAntigravityCommand(codexStore store, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := closeAgy(); err != nil {
+		if err := platform.CloseAgy(); err != nil {
 			return err
 		}
 		fmt.Printf("Active Antigravity login: %s. Start a new agy session.\n", login.label(args[1]))

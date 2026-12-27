@@ -1,13 +1,15 @@
-package main
+package core
 
 import (
 	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zouzonghua/codex-usage/internal/platform"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -40,7 +42,7 @@ var commandHelp = map[string]string{
 	"switch":   "switch <id>\nActivate an ID from accounts and close your running Codex or Antigravity processes (SIGTERM, then SIGKILL fallback after 3s).",
 }
 
-func main() {
+func Main() {
 	name := filepath.Base(os.Args[0])
 	if err := run(name, os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
@@ -54,6 +56,9 @@ func run(name string, args []string) error {
 		return nil
 	}
 	command := args[0]
+	if command == "__bridge" && len(args) == 1 {
+		return runBridge(os.Stdin, os.Stdout, usageClient)
+	}
 	if len(args) == 2 && (command == "help" || helpFlag(args[1])) {
 		topic := command
 		if command == "help" {
@@ -68,6 +73,9 @@ func run(name string, args []string) error {
 	if len(args) == 1 && command == "--version" {
 		fmt.Println(version)
 		return nil
+	}
+	if runtime.GOOS != "linux" {
+		return errors.New("account commands are supported on Linux; use the macOS app on Darwin")
 	}
 	if command == "update" {
 		return runUpdate(args[1:])
@@ -161,7 +169,7 @@ func run(name string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := closeCodex(); err != nil {
+		if err := platform.CloseCodex(); err != nil {
 			return err
 		}
 		fmt.Printf("Active file-based login: %s. Start a new Codex session.\n", account.label(args[1]))

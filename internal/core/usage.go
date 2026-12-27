@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,6 +35,7 @@ type quotaWindow struct {
 
 type quotaStatus struct {
 	plan      string
+	credits   *float64
 	Account   string       `json:"account"`
 	Primary   *quotaWindow `json:"primary,omitempty"`
 	Secondary *quotaWindow `json:"secondary,omitempty"`
@@ -68,64 +71,111 @@ func requestQuotaJSON(client *http.Client, account login, endpoint string, desti
 }
 
 func requestUsage(client *http.Client, account login) (quotaStatus, error) {
+	return requestUsageAt(client, account, usageBaseURL)
+}
+
+func requestUsageAt(client *http.Client, account login, base string) (quotaStatus, error) {
 	var payload struct {
 		Plan   string `json:"plan_type"`
 		Limits struct {
 			Primary   rawWindow `json:"primary_window"`
 			Secondary rawWindow `json:"secondary_window"`
 		} `json:"rate_limit"`
+		Credits struct {
+			Balance json.RawMessage `json:"balance"`
+		} `json:"credits"`
 	}
-	if err := requestQuotaJSON(client, account, usageURL, &payload); err != nil {
+	endpoint := "/api/codex/usage"
+	if strings.Contains(base, "/backend-api") {
+		endpoint = "/wham/usage"
+	}
+	if err := requestQuotaJSON(client, account, base+endpoint, &payload); err != nil {
 		return quotaStatus{}, err
 	}
-	return quotaStatus{
+	result := quotaStatus{
 		Account: account.label("current"), plan: payload.Plan,
 		Primary: payload.Limits.Primary.window(), Secondary: payload.Limits.Secondary.window(),
-	}, nil
+	}
+	var balance json.Number
+	if json.Unmarshal(payload.Credits.Balance, &balance) == nil {
+		if value, err := balance.Float64(); err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
+			result.credits = &value
+		}
+	}
+	return result, nil
+}
+
+type resetSummary struct {
+	AvailableCount int        `json:"availableCount"`
+	NextExpiry     *time.Time `json:"nextExpiry,omitempty"`
 }
 
 func resetCount(client *http.Client, account login) (int, error) {
+	result, err := resetCreditsAt(client, account, usageBaseURL)
+	return result.AvailableCount, err
+}
+
+func resetCreditsAt(client *http.Client, account login, base string) (resetSummary, error) {
 	var response struct {
 		Available json.Number `json:"available_count"`
 		Credits   []struct {
-			Status string `json:"status"`
+			Status string          `json:"status"`
+			Expiry json.RawMessage `json:"expires_at"`
 		} `json:"credits"`
 	}
-	if err := requestQuotaJSON(client, account, usageBaseURL+"/wham/rate-limit-reset-credits", &response); err != nil {
-		return 0, err
+	if err := requestQuotaJSON(client, account, base+"/wham/rate-limit-reset-credits", &response); err != nil {
+		return resetSummary{}, err
 	}
 	if response.Available == "" && response.Credits == nil {
-		return 0, errors.New("reset count unavailable")
+		return resetSummary{}, errors.New("reset count unavailable")
 	}
-	listed := 0
+	var result resetSummary
 	for _, credit := range response.Credits {
 		if credit.Status == "available" {
-			listed++
+			result.AvailableCount++
+			date := parseUsageDate(credit.Expiry)
+			if !date.IsZero() && (result.NextExpiry == nil || date.Before(*result.NextExpiry)) {
+				result.NextExpiry = &date
+			}
 		}
 	}
-	available, _ := response.Available.Int64()
-	return max(listed, int(available)), nil
+	available, _ := response.Available.Float64()
+	result.AvailableCount = max(result.AvailableCount, int(available))
+	return result, nil
 }
 
 func subscriptionExpiry(client *http.Client, account login) time.Time {
+	expiry, _ := subscriptionExpiryAt(client, account, usageBaseURL)
+	return expiry
+}
+
+func subscriptionExpiryAt(client *http.Client, account login, base string) (time.Time, error) {
 	if account.workspace == "" {
-		return time.Time{}
+		return time.Time{}, errors.New("subscription account unavailable")
 	}
 	var response struct {
 		ActiveUntil json.RawMessage `json:"active_until"`
 	}
 	query := url.Values{"account_id": {account.workspace}}
-	if err := requestQuotaJSON(client, account, usageBaseURL+"/subscriptions?"+query.Encode(), &response); err != nil {
-		return time.Time{}
+	if err := requestQuotaJSON(client, account, base+"/subscriptions?"+query.Encode(), &response); err != nil {
+		return time.Time{}, err
 	}
+	expiry := parseUsageDate(response.ActiveUntil)
+	if expiry.IsZero() {
+		return time.Time{}, errors.New("subscription expiry unavailable")
+	}
+	return expiry, nil
+}
+
+func parseUsageDate(raw json.RawMessage) time.Time {
 	var date string
-	if json.Unmarshal(response.ActiveUntil, &date) == nil && date != "" {
+	if json.Unmarshal(raw, &date) == nil && date != "" {
 		expiry, _ := time.Parse(time.RFC3339Nano, date)
 		return expiry
 	}
 	var seconds float64
-	if json.Unmarshal(response.ActiveUntil, &seconds) == nil && seconds > 0 {
-		return time.Unix(int64(seconds), 0)
+	if json.Unmarshal(raw, &seconds) == nil && seconds > 0 {
+		return time.Unix(int64(seconds), int64((seconds-math.Floor(seconds))*1e9))
 	}
 	return time.Time{}
 }

@@ -33,6 +33,15 @@ CodexUsage 提供 macOS 菜单栏应用和 [Linux CLI](#linux-cli)。菜单栏�
 swift run CodexUsage
 ```
 
+## 项目结构
+
+- `cmd/cu`：Go CLI 入口。
+- `internal/core`：共享 Go 核心；Linux CLI 和 macOS 内置 `cu-core` 使用同一套额度 API。
+- `internal/platform`：操作系统专属进程管理。
+- `Sources/CodexUsage`：Swift 原生菜单栏界面，`Sources/CodexUsageCore`：macOS 适配、存储和迁移中的客户端。
+
+macOS DMG 内置只读 Go helper，通过 stdin/stdout JSON 请求额度、重置次数和订阅到期时间。不会改写账号存储；凭据不出现在命令参数或输出中。Antigravity 的额度解析也使用 Go；现有 Swift 认证、切换和 Antigravity 进程/凭据路径暂时保留，待兼容性测试后逐步迁移。直接 `swift run CodexUsage` 调试仍使用原生 Swift 客户端。
+
 ## Linux CLI
 
 Beta 和正式 GitHub Release 均提供 Linux x86_64 ELF 二进制 `codex-usage-linux` 和同名 `.sha256` 校验文件。下载到同一目录后运行：

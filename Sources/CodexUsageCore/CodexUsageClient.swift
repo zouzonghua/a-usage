@@ -132,15 +132,20 @@ public struct CodexUsageClient: Sendable {
 
     private let session: URLSession
     private let baseURLOverride: URL?
+    private let bridge: GoUsageBridge?
 
-    public init(session: URLSession = .shared, baseURL: URL? = nil) {
+    public init(session: URLSession = .shared, baseURL: URL? = nil, helperURL: URL? = nil) {
         self.session = session
         self.baseURLOverride = baseURL
+        self.bridge = helperURL.map { GoUsageBridge(executable: $0) }
     }
 
     public func fetchUsage(credentials: CodexCredentials, homePath: String) async throws -> CodexUsage {
         guard !credentials.isAPIKey else { throw CodexUsageError.unsupportedAuth }
         let baseURL = self.baseURLOverride ?? Self.resolveBaseURL(homePath: homePath)
+        if let bridge {
+            return try await bridge.fetchUsage(credentials: credentials, baseURL: baseURL)
+        }
         let usagePath = baseURL.path.contains("/backend-api") ? "wham/usage" : "api/codex/usage"
         let usageData = try await self.request(
             url: baseURL.appendingPathComponent(usagePath),
@@ -161,6 +166,9 @@ public struct CodexUsageClient: Sendable {
         homePath: String) async throws -> CodexResetCreditSummary
     {
         let baseURL = self.baseURLOverride ?? Self.resolveBaseURL(homePath: homePath)
+        if let bridge {
+            return try await bridge.fetchResetCredits(credentials: credentials, baseURL: baseURL)
+        }
         let resetData = try await self.request(
             url: baseURL.appendingPathComponent("wham/rate-limit-reset-credits"),
             credentials: credentials,
@@ -173,6 +181,9 @@ public struct CodexUsageClient: Sendable {
             throw CodexUsageError.invalidAuth
         }
         let baseURL = self.baseURLOverride ?? Self.resolveBaseURL(homePath: homePath)
+        if let bridge {
+            return try await bridge.fetchSubscriptionExpiry(credentials: credentials, baseURL: baseURL)
+        }
         let subscriptionData = try await self.request(
             url: Self.subscriptionURL(baseURL: baseURL, accountID: accountID),
             credentials: credentials,

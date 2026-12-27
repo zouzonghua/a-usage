@@ -1,4 +1,4 @@
-package main
+package platform
 
 import (
 	"errors"
@@ -62,11 +62,11 @@ func readTrackedProcess(pid int, uid string, procName string) (trackedProcess, b
 	return trackedProcess{pid: pid, start: fields[19]}, true, nil
 }
 
-func closeCodex() error {
+func CloseCodex() error {
 	return closeProcessByName("codex", "Codex")
 }
 
-func closeAgy() error {
+func CloseAgy() error {
 	return closeProcessByName("agy", "Antigravity")
 }
 

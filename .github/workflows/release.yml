@@ -55,12 +55,11 @@ jobs:
       - uses: actions/setup-go@v5
         if: steps.beta.outputs.skip != 'true'
         with:
-          go-version-file: Sources/LinuxCLI/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Test Linux CLI before packaging
         if: steps.beta.outputs.skip != 'true'
-        working-directory: Sources/LinuxCLI
         run: go test ./...
 
       - name: Package and verify Linux CLI
@@ -93,6 +92,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Show toolchain
         run: |
@@ -157,6 +161,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Show toolchain
         run: |

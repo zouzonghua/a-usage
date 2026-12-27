@@ -45,9 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let dailyDataCacheKey = "dailyUsageCacheV2"
     private let accountStore = CodexAccountStore()
     private lazy var authCoordinator = CodexAuthCoordinator(store: self.accountStore)
-    private let usageClient = CodexUsageClient()
+    private static let goHelperURL = Bundle.main.bundleURL.pathExtension == "app"
+        ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cu-core") : nil
+    private let usageClient = CodexUsageClient(helperURL: AppDelegate.goHelperURL)
     private let antigravityStore = AntigravityAuthStore()
-    private let antigravityClient = AntigravityUsageClient()
+    private let antigravityClient = AntigravityUsageClient(helperURL: AppDelegate.goHelperURL)
     private let updateChecker = CodexUpdateChecker()
     private var statusItem: NSStatusItem!
     private var language = CodexLanguage.load()
