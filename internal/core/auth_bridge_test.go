@@ -1,0 +1,226 @@
+package core
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const fixtureID = "f3cd6acf-4d44-4cfa-ad17-3f162d30ecc7"
+const fixtureID2 = "c3cd6acf-4d44-4cfa-ad17-3f162d30ecc7"
+
+func authFixtureStore(t *testing.T) store {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("CODEX_HOME", filepath.Join(dir, "current"))
+	t.Setenv("ANTIGRAVITY_HOME", filepath.Join(dir, "agy"))
+	s, err := newStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestStagedAuthBridgeRefreshAndLogin(t *testing.T) {
+	s := authFixtureStore(t)
+	stage := filepath.Join(s.root, "staging", fixtureID)
+	if err := os.MkdirAll(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original := authFixture("original", "fixture@example.test")
+	renewed := authFixture("renewed", "fixture@example.test")
+	if err := writeAuth(filepath.Join(stage, "auth.json"), original, nil); err != nil {
+		t.Fatal(err)
+	}
+	active := authFixture("active", "separate@example.test")
+	if err := writeAuth(s.active, active, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BRIDGE_FIXTURE", filepath.Join(t.TempDir(), "renewed.json"))
+	if err := os.WriteFile(os.Getenv("BRIDGE_FIXTURE"), renewed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(t.TempDir(), "codex")
+	fake := `#!/bin/sh
+set -eu
+test -z "${OPENAI_API_KEY:-}"
+case "$3" in
+  app-server)
+    IFS= read -r line
+    printf '%s\n' '{"id":1,"result":{}}'
+    IFS= read -r line
+    IFS= read -r line
+    cp "$BRIDGE_FIXTURE" "$CODEX_HOME/auth.json"
+    printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt"}}}'
+    ;;
+  login)
+    cp "$BRIDGE_FIXTURE" "$CODEX_HOME/auth.json"
+    ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(exe, []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"authRefresh", "authLogin"} {
+		req, err := json.Marshal(bridgeRequest{Operation: operation, StagingHome: stage, Executable: exe})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := runBridge(bytes.NewReader(req), &out, usageClient); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), `"result":true`) || strings.Contains(out.String(), "fixture@example.test") {
+			t.Fatalf("unexpected result: %s", out.String())
+		}
+		got, _ := readAuth(filepath.Join(stage, "auth.json"))
+		current, _ := readAuth(s.active)
+		if !bytes.Equal(got, renewed) || !bytes.Equal(current, active) {
+			t.Fatal("staged result or active account changed unexpectedly")
+		}
+	}
+	// Never permit an active or a linked directory to be used as staging.
+	for _, path := range []string{filepath.Dir(s.active), filepath.Join(s.root, "staging", fixtureID2)} {
+		if path != filepath.Dir(s.active) {
+			if err := os.Symlink(stage, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out bytes.Buffer
+		if err := runAuthBridge(bridgeRequest{Operation: "authRefresh", StagingHome: path, Executable: exe}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "invalidStaging") {
+			t.Fatal("unsafe staging accepted")
+		}
+	}
+}
+
+func TestLegacyMacLayoutInventoryIsReadOnly(t *testing.T) {
+	s := authFixtureStore(t)
+	a := newAntigravityStore(s)
+	home := filepath.Dir(s.profilePath(fixtureID))
+	data := authFixture("legacy", "fixture@example.test")
+	if err := writeAuth(s.profilePath(fixtureID), data, nil); err != nil {
+		t.Fatal(err)
+	}
+	index, _ := json.Marshal([]map[string]string{{"id": fixtureID, "homePath": home, "email": "fixture@example.test"}})
+	indexPath := filepath.Join(s.root, "accounts.json")
+	if err := writeAuth(indexPath, index, nil); err != nil {
+		t.Fatal(err)
+	}
+	agy := []byte(`{"email":"agy@example.test","token":"synthetic"}`)
+	if err := writeAuth(a.profileTokenPath(fixtureID2), agy, nil); err != nil {
+		t.Fatal(err)
+	}
+	agyIndex, _ := json.Marshal([]map[string]string{{"id": fixtureID2, "homePath": a.profileDir(fixtureID2), "email": "agy@example.test"}})
+	if err := writeAuth(filepath.Join(s.root, "antigravity-accounts.json"), agyIndex, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	inventory := inspectAccountInventory(s, a)
+	if !inventory.Compatible || len(inventory.Accounts) != 2 {
+		t.Fatalf("unexpected inventory: %+v", inventory)
+	}
+	got, _ := readAuth(indexPath)
+	auth, _ := readAuth(s.profilePath(fixtureID))
+	if !bytes.Equal(got, index) || !bytes.Equal(auth, data) {
+		t.Fatal("read-only inspection mutated legacy data")
+	}
+	if err := writeAuth(s.active, []byte(`{"OPENAI_API_KEY":"fixture-key"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	inventory = inspectAccountInventory(s, a)
+	if inventory.Compatible {
+		t.Fatal("unsupported API-key profile must block migration")
+	}
+	encoded, _ := json.Marshal(inventory)
+	if strings.Contains(string(encoded), "fixture-key") || strings.Contains(string(encoded), "synthetic") {
+		t.Fatal("credential leaked")
+	}
+}
+
+func TestAccountBridgeArchivesAndSwitchesLegacyProfiles(t *testing.T) {
+	s := authFixtureStore(t)
+	active := authFixture("active", "active@example.test")
+	if err := writeAuth(s.active, active, nil); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(s.root, "staging", fixtureID)
+	if err := os.MkdirAll(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := authFixture("other", "other@example.test")
+	if err := writeAuth(filepath.Join(stage, "auth.json"), other, nil); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAccountBridge(bridgeRequest{Operation: "accountImport", StagingHome: stage, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var response struct{ Result bridgedCodexAccount }
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil || !profileID.MatchString(response.Result.ID) {
+		t.Fatalf("invalid import result: %s", out.String())
+	}
+	id := response.Result.ID
+	current, _ := readAuth(s.active)
+	saved, _ := readAuth(s.profilePath(id))
+	if !bytes.Equal(current, active) || !bytes.Equal(saved, other) {
+		t.Fatal("import changed the active account or lost saved credential")
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountSwitch", ProfileID: id, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "credentialsChanged") {
+		t.Fatal("stale target accepted")
+	}
+	current, _ = readAuth(s.active)
+	if !bytes.Equal(current, active) {
+		t.Fatal("stale switch changed active credential")
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountSwitch", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	current, _ = readAuth(s.active)
+	if !bytes.Equal(current, other) {
+		t.Fatalf("switch did not activate target: %s", out.String())
+	}
+	accounts, err := s.saved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, a := range accounts {
+		if bytes.Equal(a.data, active) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("original active login not archived")
+	}
+	// Existing Swift indexes are never removed by the compatibility adapter.
+	index := filepath.Join(s.root, "accounts.json")
+	legacy := []byte(`[{"id":"missing","homePath":"/not-a-managed-profile"}]`)
+	if err := writeAuth(index, legacy, nil); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountSwitch", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "legacyIncompatible") {
+		t.Fatal("incompatible legacy layout mutated")
+	}
+	got, _ := readAuth(index)
+	if !bytes.Equal(got, legacy) {
+		t.Fatal("legacy metadata changed")
+	}
+}

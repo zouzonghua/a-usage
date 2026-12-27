@@ -279,17 +279,27 @@ func renewAt(s store, path string, account login) (login, error) {
 func runCodexRefresh(directory string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "codex", "-c", `cli_auth_credentials_store="file"`, "app-server", "--listen", "stdio://")
+	if err := runCodexRefreshAt(ctx, "codex", directory); err != nil {
+		return errors.New("Codex could not renew this login; run codex login again")
+	}
+	return nil
+}
+
+var errAuthRequired = errors.New("authorization required")
+var errAuthUnavailable = errors.New("authentication unavailable")
+
+func runCodexRefreshAt(ctx context.Context, executable, directory string) error {
+	command := exec.CommandContext(ctx, executable, "-c", `cli_auth_credentials_store="file"`, "app-server", "--listen", "stdio://")
 	command.Dir = directory
-	command.Env = isolatedCodexEnv(directory)
+	command.Env = codexCommandEnv(executable, directory)
 	input, err := command.StdinPipe()
 	if err != nil {
-		return err
+		return errAuthUnavailable
 	}
 	defer input.Close()
 	output, err := command.StdoutPipe()
 	if err != nil {
-		return err
+		return errAuthUnavailable
 	}
 	defer output.Close()
 	stopClosing := context.AfterFunc(ctx, func() {
@@ -298,14 +308,20 @@ func runCodexRefresh(directory string) error {
 	})
 	defer stopClosing()
 	if err := command.Start(); err != nil {
-		return errors.New("could not start the official Codex CLI to renew the login")
+		return errAuthUnavailable
 	}
 	defer func() {
 		_ = command.Process.Kill()
 		_ = command.Wait()
 	}()
 	if err := refreshProtocol(input, output); err != nil {
-		return errors.New("Codex could not renew this login; run codex login again")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errAuthRequired) {
+			return errAuthRequired
+		}
+		return errAuthUnavailable
 	}
 	return nil
 }
@@ -338,14 +354,29 @@ func refreshProtocol(input io.Writer, output io.Reader) error {
 		if string(message.ID) != strconv.Itoa(expected) {
 			continue
 		}
-		if message.Result == nil || len(message.Error) > 0 {
+		if len(message.Error) > 0 && string(message.Error) != "null" {
+			var rpcError struct{ Message string }
+			_ = json.Unmarshal(message.Error, &rpcError)
+			detail := strings.ToLower(rpcError.Message)
+			for _, marker := range []string{
+				"refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated",
+				"refresh token has expired", "refresh token has already been used",
+				"refresh token has been revoked", "not authenticated", "unauthorized",
+			} {
+				if strings.Contains(detail, marker) {
+					return errAuthRequired
+				}
+			}
+			return errAuthUnavailable
+		}
+		if message.Result == nil {
 			break
 		}
 		if expected == 2 {
 			if message.Result.Account.Type == "chatgpt" {
 				return nil
 			}
-			break
+			return errAuthRequired
 		}
 		if err := encoder.Encode(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 			return err

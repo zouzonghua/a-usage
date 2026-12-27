@@ -44,7 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let subscriptionRefreshInterval: TimeInterval = 24 * 60 * 60
     private static let dailyDataCacheKey = "dailyUsageCacheV2"
     private let accountStore = CodexAccountStore()
-    private lazy var authCoordinator = CodexAuthCoordinator(store: self.accountStore)
+    private lazy var authCoordinator = CodexAuthCoordinator(store: self.accountStore, renew: { home in
+        try await CodexCLI(helperURL: AppDelegate.goHelperURL).refreshCredentials(at: home)
+    })
     private static let goHelperURL = Bundle.main.bundleURL.pathExtension == "app"
         ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cu-core") : nil
     private let usageClient = CodexUsageClient(helperURL: AppDelegate.goHelperURL)
@@ -608,7 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         _ = try await self.authCoordinator.validCredentials(for: account)
                     }
                     try Task.checkCancellation()
-                    try self.accountStore.activate(account)
+                    try await self.accountStore.activateShared(account, helperURL: AppDelegate.goHelperURL)
                 }
                 _ = self.reloadAccounts()
                 self.selectedAccountID = self.accounts.first(where: { $0.source == .system })?.id
@@ -934,7 +936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let originalData = account.flatMap { try? self.accountStore.authData(for: $0) }
                 let systemURL = self.accountStore.systemHomeURL.appendingPathComponent("auth.json")
                 let originalSystemData = try? Data(contentsOf: systemURL)
-                try await CodexCLI().login(at: homeURL)
+                try await CodexCLI(helperURL: AppDelegate.goHelperURL).login(at: homeURL)
                 try Task.checkCancellation()
                 let data = try Data(contentsOf: homeURL.appendingPathComponent("auth.json"))
                 let loggedInCredentials = try CodexAccountStore.parseCredentials(data: data)
@@ -953,7 +955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     {
                         throw CodexUsageError.credentialsChanged
                     }
-                    registered = try self.accountStore.importLogin(at: homeURL)
+                    registered = try await self.accountStore.importLoginShared(at: homeURL, expectedSystemData: originalSystemData, helperURL: AppDelegate.goHelperURL)
                 }
                 self.clearCache(for: registered)
                 _ = self.reloadAccounts()

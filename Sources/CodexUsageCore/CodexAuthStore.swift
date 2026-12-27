@@ -272,6 +272,40 @@ public final class CodexAccountStore {
         return self.account(id: "system", homeURL: self.systemHomeURL, source: .system) ?? account
     }
 
+    /// Bridge existing OAuth profiles directly to the Go store. The platform
+    /// adapter keeps legacy account types working until all layouts are migrated.
+    @MainActor
+    public func activateShared(_ account: CodexAccount, helperURL: URL?) async throws {
+        guard account.source == .saved else { return }
+        guard let helperURL else { try self.activate(account); return }
+        try self.synchronizeSystemCredentials()
+        try self.validateManagedHome(URL(fileURLWithPath: account.homePath, isDirectory: true))
+        let expected = try self.authData(for: account)
+        let credentials = try Self.parseCredentials(data: expected)
+        guard !credentials.isAPIKey else { try self.activate(account); return }
+        guard Self.sameIdentity(account.identity, credentials.identity) else {
+            throw CodexUsageError.credentialsChanged
+        }
+        do {
+            _ = try await GoUsageBridge(executable: helperURL)
+                .switchAccount(id: account.id, expectedCredentials: expected)
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            // Go reports incompatibility before any credential mutation.
+            try self.activate(account)
+        }
+    }
+
+    @MainActor
+    public func importLoginShared(at homeURL: URL, expectedSystemData: Data?, helperURL: URL?) async throws -> CodexAccount {
+        guard let helperURL else { return try self.importLogin(at: homeURL) }
+        do {
+            return try await GoUsageBridge(executable: helperURL)
+                .importAccount(stagingHome: homeURL, expectedSystemCredentials: expectedSystemData)
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            return try self.importLogin(at: homeURL)
+        }
+    }
+
     /// Makes the selected profile the account used by the regular Codex CLI.
     /// The current auth file is first copied into an app-owned profile so switching back is possible.
     public func activate(_ account: CodexAccount) throws {

@@ -12,13 +12,17 @@ import (
 
 // The bundled macOS helper reads a single request from stdin. Tokens are
 // deliberately excluded from arguments, environment variables and output.
-// This read-only bridge does not load or mutate the account store.
+// Read-only usage and staged authentication never write the active account store.
 type bridgeRequest struct {
-	Operation string `json:"operation"`
-	Token     string `json:"accessToken"`
-	AccountID string `json:"accountID"`
-	BaseURL   string `json:"baseURL"`
-	Payload   []byte `json:"payload,omitempty"`
+	Operation     string `json:"operation"`
+	Token         string `json:"accessToken"`
+	AccountID     string `json:"accountID"`
+	BaseURL       string `json:"baseURL"`
+	Payload       []byte `json:"payload,omitempty"`
+	StagingHome   string `json:"stagingHome,omitempty"`
+	Executable    string `json:"executable,omitempty"`
+	TimeoutMillis int64  `json:"timeoutMillis,omitempty"`
+	ProfileID     string `json:"profileID,omitempty"`
 }
 
 type bridgeError struct {
@@ -39,7 +43,7 @@ type bridgeUsage struct {
 }
 
 func runBridge(in io.Reader, out io.Writer, client *http.Client) error {
-	const maxRequest = 1 << 20
+	const maxRequest = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(in, maxRequest+1))
 	if err != nil || len(data) > maxRequest {
 		return errors.New("invalid bridge request")
@@ -47,6 +51,19 @@ func runBridge(in io.Reader, out io.Writer, client *http.Client) error {
 	var request bridgeRequest
 	if json.Unmarshal(data, &request) != nil {
 		return errors.New("invalid bridge request")
+	}
+	if request.Operation == "accountInventory" {
+		s, err := newStore()
+		if err != nil {
+			return writeAuthBridgeFailure(out, "invalidAuth")
+		}
+		return json.NewEncoder(out).Encode(bridgeResponse{Result: inspectAccountInventory(s, newAntigravityStore(s))})
+	}
+	if request.Operation == "accountSwitch" || request.Operation == "accountImport" {
+		return runAccountBridge(request, out)
+	}
+	if request.Operation == "authRefresh" || request.Operation == "authLogin" {
+		return runAuthBridge(request, out)
 	}
 	if request.Operation == "antigravityUsage" {
 		status, err := parseAntigravityUsage(request.Payload)

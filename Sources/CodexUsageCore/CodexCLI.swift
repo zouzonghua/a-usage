@@ -9,11 +9,13 @@ public struct CodexCLI: Sendable {
     private let executable: URL?
     private let refreshTimeout: TimeInterval
     private let loginTimeout: TimeInterval
+    private let bridge: GoUsageBridge?
 
-    public init(executable: URL? = nil, refreshTimeout: TimeInterval = 30, loginTimeout: TimeInterval = 300) {
+    public init(executable: URL? = nil, refreshTimeout: TimeInterval = 30, loginTimeout: TimeInterval = 300, helperURL: URL? = nil) {
         self.executable = executable
         self.refreshTimeout = refreshTimeout
         self.loginTimeout = loginTimeout
+        self.bridge = helperURL.map { GoUsageBridge(executable: $0) }
     }
 
     @MainActor public func refreshCredentials(at homeURL: URL) async throws {
@@ -28,6 +30,11 @@ public struct CodexCLI: Sendable {
         guard let executable = self.executable ?? Self.executableURL(),
               FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw CodexUsageError.codexExecutableMissing
+        }
+        if let bridge {
+            try await bridge.authenticate(executable: executable, stagingHome: homeURL,
+                                          refreshing: refreshing, timeout: timeout)
+            return
         }
         let operation = CodexCLIOperation(executable: executable, homeURL: homeURL, refreshing: refreshing)
         try await operation.run(timeout: timeout)

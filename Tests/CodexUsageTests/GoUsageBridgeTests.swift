@@ -47,6 +47,33 @@ struct GoUsageBridgeTests {
         }
     }
 
+    @Test func delegatesStagedAuthAndAccountCommands() async throws {
+        let fixture = try makeHelper(#"""
+        test "$#" = 1 && test "$1" = "__bridge" || exit 1
+        IFS= read -r input || test -n "$input"
+        case "$input" in
+          *'"operation":"authRefresh"'*|*'"operation":"authLogin"'*)
+            printf '%s' '{"result":true}' ;;
+          *'"operation":"accountSwitch"'*)
+            printf '%s' '{"result":{"id":"system","email":"fixture@example.test","accountID":"fixture","homePath":"/fixture","source":"system"}}' ;;
+          *'"operation":"accountImport"'*)
+            printf '%s' '{"error":{"kind":"legacyIncompatible"}}' ;;
+          *) exit 2 ;;
+        esac
+        """#)
+        defer { try? FileManager.default.removeItem(at: fixture.deletingLastPathComponent()) }
+        let bridge = GoUsageBridge(executable: fixture)
+        let home = URL(fileURLWithPath: "/fixture-staging")
+        try await bridge.authenticate(executable: URL(fileURLWithPath: "/fixture/bin/codex"),
+                                      stagingHome: home, refreshing: true, timeout: 30)
+        let switched = try await bridge.switchAccount(id: "fixture", expectedCredentials: Data("test".utf8))
+        #expect(switched.source == .system)
+        #expect(switched.email == "fixture@example.test")
+        await #expect(throws: SharedAccountBridgeError.incompatibleLayout) {
+            try await bridge.importAccount(stagingHome: home, expectedSystemCredentials: nil)
+        }
+    }
+
     @Test func actualBundledHelperDecodesAntigravityFixture() async throws {
         guard let path = ProcessInfo.processInfo.environment["CU_TEST_HELPER_PATH"] else { return }
         let bridge = GoUsageBridge(executable: URL(fileURLWithPath: path))

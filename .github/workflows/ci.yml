@@ -32,6 +32,9 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Validate Go core on macOS
+        run: go test -race ./...
+
       - name: Run tests with the real Go helper
         run: |
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cu-core-test" ./cmd/cu

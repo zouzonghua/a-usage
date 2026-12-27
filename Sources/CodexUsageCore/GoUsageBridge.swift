@@ -2,6 +2,8 @@ import Foundation
 
 /// The native app calls the bundled read-only Go helper over one JSON message.
 /// Credentials travel through a private pipe, never arguments or environment.
+enum SharedAccountBridgeError: Error, Equatable { case incompatibleLayout }
+
 struct GoUsageBridge: Sendable {
     let executable: URL
 
@@ -11,6 +13,10 @@ struct GoUsageBridge: Sendable {
         let accountID: String?
         let baseURL: String?
         let payload: Data?
+        var stagingHome: String? = nil
+        var executable: String? = nil
+        var timeoutMillis: Int64? = nil
+        var profileID: String? = nil
     }
 
     private struct Failure: Decodable {
@@ -68,6 +74,30 @@ struct GoUsageBridge: Sendable {
         return AntigravityUsage(windows: value.windows)
     }
 
+    func authenticate(executable: URL, stagingHome: URL, refreshing: Bool, timeout: TimeInterval) async throws {
+        var request = Request(operation: refreshing ? "authRefresh" : "authLogin",
+                              accessToken: nil, accountID: nil, baseURL: nil, payload: nil)
+        request.stagingHome = stagingHome.path
+        request.executable = executable.path
+        request.timeoutMillis = Int64(max(1, min(timeout * 1000, 300_000)))
+        let result: Bool = try await send(request)
+        guard result else { throw CodexUsageError.authenticationUnavailable }
+    }
+
+    func switchAccount(id: String, expectedCredentials: Data) async throws -> CodexAccount {
+        var request = Request(operation: "accountSwitch", accessToken: nil, accountID: nil,
+                              baseURL: nil, payload: expectedCredentials)
+        request.profileID = id
+        return try await send(request, cancellable: false)
+    }
+
+    func importAccount(stagingHome: URL, expectedSystemCredentials: Data?) async throws -> CodexAccount {
+        var request = Request(operation: "accountImport", accessToken: nil, accountID: nil,
+                              baseURL: nil, payload: expectedSystemCredentials)
+        request.stagingHome = stagingHome.path
+        return try await send(request, cancellable: false)
+    }
+
     private func request<Value: Decodable>(
         _ operation: String, credentials: CodexCredentials, baseURL: URL
     ) async throws -> Value {
@@ -75,18 +105,25 @@ struct GoUsageBridge: Sendable {
                                accountID: credentials.accountID ?? "", baseURL: baseURL.absoluteString, payload: nil))
     }
 
-    private func send<Value: Decodable>(_ request: Request) async throws -> Value {
+    private func send<Value: Decodable>(_ request: Request, cancellable: Bool = true) async throws -> Value {
         try Task.checkCancellation()
         let data = try JSONEncoder().encode(request)
         let invocation = BridgeInvocation(executable: executable)
         let task = Task.detached(priority: .utility) { try invocation.run(data) }
-        let output = try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            invocation.cancel()
-            task.cancel()
+        let output: Data
+        if cancellable {
+            output = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                invocation.cancel()
+                task.cancel()
+            }
+            try Task.checkCancellation()
+        } else {
+            // Once a credential commit begins, let it finish and report its
+            // real outcome instead of terminating between file operations.
+            output = try await task.value
         }
-        try Task.checkCancellation()
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
@@ -109,6 +146,17 @@ struct GoUsageBridge: Sendable {
             case ("http", 403): throw CodexUsageError.forbidden
             case ("http", let status?): throw CodexUsageError.server(status)
             case ("network", _): throw CodexUsageError.network("Could not reach the quota service.")
+            case ("timeout", _): throw CodexUsageError.operationTimedOut
+            case ("cancelled", _): throw CancellationError()
+            case ("authUnavailable", _): throw CodexUsageError.authenticationUnavailable
+            case ("loginFailed", _): throw CodexUsageError.loginFailed
+            case ("codexMissing", _): throw CodexUsageError.codexExecutableMissing
+            case ("identityMismatch", _): throw CodexUsageError.identityMismatch
+            case ("invalidAuth", _): throw CodexUsageError.invalidAuth
+            case ("invalidStaging", _): throw CodexUsageError.accountStorage("Invalid staging directory.")
+            case ("legacyIncompatible", _): throw SharedAccountBridgeError.incompatibleLayout
+            case ("credentialsChanged", _): throw CodexUsageError.credentialsChanged
+            case ("accountStorage", _): throw CodexUsageError.accountStorage("Could not update account credentials.")
             default: throw CodexUsageError.invalidResponse
             }
         }
@@ -167,6 +215,10 @@ private final class BridgeInvocation: @unchecked Sendable {
             defer { try? input.fileHandleForWriting.close() }
             try input.fileHandleForWriting.write(contentsOf: request)
         } catch {
+            lock.lock()
+            let wasCancelled = cancelled
+            lock.unlock()
+            if wasCancelled { throw CancellationError() }
             throw CodexUsageError.authenticationUnavailable
         }
         let data = output.fileHandleForReading.readDataToEndOfFile()

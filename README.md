@@ -40,7 +40,7 @@ swift run CodexUsage
 - `internal/platform`：操作系统专属进程管理。
 - `Sources/CodexUsage`：Swift 原生菜单栏界面，`Sources/CodexUsageCore`：macOS 适配、存储和迁移中的客户端。
 
-macOS DMG 内置只读 Go helper，通过 stdin/stdout JSON 请求额度、重置次数和订阅到期时间。不会改写账号存储；凭据不出现在命令参数或输出中。Antigravity 的额度解析也使用 Go；现有 Swift 认证、切换和 Antigravity 进程/凭据路径暂时保留，待兼容性测试后逐步迁移。直接 `swift run CodexUsage` 调试仍使用原生 Swift 客户端。
+macOS DMG 内置 Go helper，通过 stdin/stdout JSON 共用额度、重置次数、订阅到期时间、Antigravity 额度解析，以及官方 Codex CLI 的登录和续期协议。认证仅操作应用创建的私有 staging 目录；已兼容的 OAuth 账号归档和切换也调用 Go 原有存储逻辑，直接复用既有 UUID 目录；不兼容旧布局/API key 账号在写入前回退到 Swift。现有账号续期后的最终写回、删除与 Antigravity 进程/凭据暂由 Swift 平台适配器处理。通过只读兼容性检查识别 API key、旧 token 文件和异常目录，不直接迁移或删除任何原有账号文件。凭据不出现在命令参数或输出中。直接 `swift run CodexUsage` 调试暂仍使用原生 Swift 客户端。
 
 ## Linux CLI
 

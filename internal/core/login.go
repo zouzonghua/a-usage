@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -26,6 +27,38 @@ func isolatedCodexEnv(directory string) []string {
 		environment = append(environment, entry)
 	}
 	return append(environment, "CODEX_HOME="+directory)
+}
+
+func codexCommandEnv(executable, directory string) []string {
+	env := isolatedCodexEnv(directory)
+	if !filepath.IsAbs(executable) {
+		return env
+	}
+	path := filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH")
+	for i, value := range env {
+		if strings.HasPrefix(value, "PATH=") {
+			env[i] = "PATH=" + path
+			return env
+		}
+	}
+	return append(env, "PATH="+path)
+}
+
+func runCodexLoginAt(ctx context.Context, executable, directory string, browser bool,
+	in io.Reader, out, stderr io.Writer) error {
+	args := []string{"-c", `cli_auth_credentials_store="file"`, "login"}
+	if !browser {
+		args = append(args, "--device-auth")
+	}
+	command := exec.CommandContext(ctx, executable, args...)
+	command.Dir = directory
+	command.Env = codexCommandEnv(executable, directory)
+	command.Stdin, command.Stdout, command.Stderr = in, out, stderr
+	err := command.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (s store) savedByID(id string) (login, error) {
@@ -90,17 +123,10 @@ func (s store) authorizeLogin(id string, browser bool) (result error) {
 	}()
 	ctx, cancel := context.WithTimeout(signals, 5*time.Minute)
 	defer cancel()
-	args := []string{"-c", `cli_auth_credentials_store="file"`, "login"}
 	if browser {
 		printBrowserLoginHint()
-	} else {
-		args = append(args, "--device-auth")
 	}
-	command := exec.CommandContext(ctx, "codex", args...)
-	command.Dir = directory
-	command.Env = isolatedCodexEnv(directory)
-	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err = command.Run()
+	err = runCodexLoginAt(ctx, "codex", directory, browser, os.Stdin, os.Stdout, os.Stderr)
 	if ctx.Err() != nil {
 		return fmt.Errorf("login interrupted: %w", ctx.Err())
 	}
