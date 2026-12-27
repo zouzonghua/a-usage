@@ -32,7 +32,7 @@ au switch <id>
 au update  # 仅 Linux
 ```
 
-更多命令（包括供应商筛选和 Beta 更新）见 `au --help`。
+已保存的 UUID 自动识别供应商。更多命令见 `au --help` 或 `au <command> --help`。
 
 Codex 需要 OAuth 文件凭据（`cli_auth_credentials_store = "file"`），Antigravity 需要 `agy`。Linux 切换账号会关闭当前会话，macOS 则需手动重启会话。旧版不兼容账号仍可通过 macOS 应用管理。
 

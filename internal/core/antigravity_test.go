@@ -277,13 +277,13 @@ func TestResolveProviderForAccountIDAndAllAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, err := resolveProviderForAccountID(s, a, codexID); err != nil || got != "codex" {
+	if got, id, err := resolveAccountTarget(s, a, codexID, "codex", false); err != nil || got != "codex" || id != codexID {
 		t.Fatalf("expected codex for %s, got %q err=%v", codexID, got, err)
 	}
-	if got, err := resolveProviderForAccountID(s, a, agyID); err != nil || got != "antigravity" {
+	if got, id, err := resolveAccountTarget(s, a, agyID, "codex", false); err != nil || got != "antigravity" || id != agyID {
 		t.Fatalf("expected antigravity for %s, got %q err=%v", agyID, got, err)
 	}
-	if _, err := resolveProviderForAccountID(s, a, "missing-id"); err == nil {
+	if _, _, err := resolveAccountTarget(s, a, "missing-id", "codex", false); err == nil {
 		t.Fatalf("expected error for unknown account ID")
 	}
 

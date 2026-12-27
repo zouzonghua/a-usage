@@ -53,6 +53,7 @@ jobs:
           BIN_DIR="$(swift build -c release --show-bin-path)" ./Scripts/package_app.sh
           test -f "$DIST_DIR/agent-usage-ci.dmg"
           bash Scripts/test_macos_cli.sh "$DIST_DIR/CodexUsage.app/Contents/MacOS/au-core" ci
+          bash Scripts/test_switch_routing.sh "$DIST_DIR/CodexUsage.app/Contents/MacOS/au-core"
 
   linux:
     name: Linux CLI
@@ -85,3 +86,6 @@ jobs:
 
       - name: Verify SIGTERM switching in an isolated Linux PID namespace
         run: sudo unshare --fork --pid --mount-proc bash Scripts/test_close_codex.sh "$PWD/dist/agent-usage-linux"
+
+      - name: Verify UUID routing and concise help
+        run: sudo unshare --fork --pid --mount-proc bash Scripts/test_switch_routing.sh "$PWD/dist/agent-usage-linux"

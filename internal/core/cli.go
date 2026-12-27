@@ -14,32 +14,31 @@ import (
 	"time"
 )
 
-const helpText = `Usage: %s <command> [--provider codex|antigravity]
+const helpText = `Usage: %s <command> [options]
 
-  status [--json]       Show quota for all accounts
-  accounts              List account IDs; * marks the active login
-  import [home-path]    Save a login from auth.json (or agy token dir)
-  login [--browser] [id]  Add or reauthorize a login
-  remove <id>           Remove a saved login
-  switch <id>           Activate a saved login (restart sessions on macOS)
-  update [--beta] [--check]  Update this executable (Linux only)
-  --version             Print the installed version
-  help [command]        Show general or command-specific help
+  status [--json]       Show usage
+  accounts              List accounts
+  login [id]            Add or reauthorize an account
+  import [home-path]    Import a login
+  switch <id>           Switch account
+  remove <id>           Remove account
+  update                Update CLI
+  --version             Show version
+  help [command]        Show help
 
-Options:
-  -p, --provider <name> Provider to target: codex (default) or antigravity
-
-For automation, use status --json and accounts to find switch IDs.
+  -p, --provider <name>  codex | antigravity
+  -h, --help            Show help
 `
 
 var commandHelp = map[string]string{
-	"status":   "status [--json]\nShow remaining quota and reset times for all accounts. --json returns the active account for automation.",
-	"accounts": "accounts\nList IDs and account names. A leading * marks the active login.",
-	"import":   "import [codex-home]\nImport the directory's auth.json. Defaults to CODEX_HOME or ~/.codex.",
-	"login":    "login [--browser] [id]\nAdd an account without switching, or reauthorize an ID from accounts. Use --browser for browser authorization; the default is a device code.",
-	"remove":   "remove <id>\nRemove a saved login. Switch away from the account first.",
+	"status":   "status [--json]\nWithout -p, display usage for both providers. --json returns the active account of the selected provider (Codex by default) for automation.",
+	"accounts": "accounts\nWithout -p, group accounts by provider. A leading * marks each active login. Use the saved account UUID with switch or remove.",
+	"import":   "import [home-path]\nImport Codex auth.json or an Antigravity token directory. Defaults to the selected provider's current login (Codex by default).",
+	"login":    "login [--browser] [id]\nChoose a provider interactively or pass -p. Codex uses device authorization by default; use --browser for browser login or [id] to reauthorize. Antigravity can use --no-browser.",
+	"remove":   "remove <id>\nAutomatically find the provider from a saved account UUID. Pass -p if the UUID belongs to both providers. Switch away from the account before removing it.",
 	"update":   "update [--beta] [--check]\nLinux only. Use the stable channel by default. Select Beta with --beta or check without installing with --check. On macOS, update the app instead.",
-	"switch":   "switch <id>\nActivate an ID from accounts. Linux closes running processes (SIGTERM, then SIGKILL after 3s); on macOS, restart existing sessions manually.",
+	"switch":   "switch <id>\nAutomatically find the provider from a saved account UUID (case-insensitive). Only that provider's active login changes. Pass -p if the UUID belongs to both providers. system selects the current login of the selected provider (Codex by default). Linux closes that provider's running processes (SIGTERM, then SIGKILL after 3s); on macOS, restart existing sessions manually.",
+	"help":     "help [command]\nShow general help or a command's help. You can also use <command> --help.",
 }
 
 func Main() {
@@ -109,8 +108,7 @@ func run(name string, args []string) error {
 	// Refuse ambiguous access before any credential mutation. Explicit provider
 	// selection allows a compatible provider to remain usable.
 	if runtime.GOOS == "darwin" && !explicitProvider &&
-		((command == "status" && len(args) == 1) || command == "accounts" ||
-			command == "switch" || command == "remove") {
+		((command == "status" && len(args) == 1) || command == "accounts") {
 		if err := verifySharedLayout(s, ""); err != nil {
 			return err
 		}
@@ -122,12 +120,12 @@ func run(name string, args []string) error {
 	if !explicitProvider && command == "accounts" && len(args) == 1 {
 		return printAllProviderAccounts(os.Stdout, s)
 	}
-	if !explicitProvider && (command == "switch" || command == "remove") && len(args) == 2 {
-		resolved, err := resolveProviderForAccountID(s, newAntigravityStore(s), args[1])
+	if command == "switch" || command == "remove" {
+		resolved, id, err := resolveAccountTarget(s, newAntigravityStore(s), args[1], provider, explicitProvider)
 		if err != nil {
 			return err
 		}
-		provider = resolved
+		provider, args[1] = resolved, id
 	}
 	if !explicitProvider && command == "login" {
 		selected, err := selectLoginProvider(os.Stdin, os.Stdout)
@@ -336,24 +334,6 @@ func printAccounts(output io.Writer, s store) error {
 		fmt.Fprintf(output, "%s %s\t%s\n", accountMarker(account.id), account.id, account.label(label))
 	}
 	return nil
-}
-
-func resolveProviderForAccountID(s store, a antigravityStore, id string) (string, error) {
-	if id == "system" {
-		return "codex", nil
-	}
-	inCodex := s.switchTargetAvailable(id) == nil
-	inAgy := a.switchTargetAvailable(id) == nil
-	switch {
-	case inCodex && inAgy:
-		return "", errors.New("account ID matches multiple providers; pass -p codex or -p antigravity")
-	case inAgy:
-		return "antigravity", nil
-	case inCodex:
-		return "codex", nil
-	default:
-		return "", errors.New("unknown account ID; run accounts to list IDs")
-	}
 }
 
 func printAllProviderAccounts(output io.Writer, s store) error {
