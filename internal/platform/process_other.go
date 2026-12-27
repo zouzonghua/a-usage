@@ -2,7 +2,7 @@
 
 package platform
 
-func CloseCodex() error {
+func QuiesceCodex(_ string) error {
 	return nil
 }
 
