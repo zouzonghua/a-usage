@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/zouzonghua/codex-usage/internal/platform"
+	"github.com/zouzonghua/a-usage/internal/platform"
 )
 
 type statusProgress struct {

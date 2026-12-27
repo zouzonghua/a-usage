@@ -128,7 +128,7 @@ public struct CodexUpdateChecker: Sendable {
     private let repository: String
 
     public init(
-        repository: String = "zouzonghua/codex-usage",
+        repository: String = "zouzonghua/a-usage",
         session: URLSession = .shared)
     {
         self.repository = repository
@@ -143,7 +143,7 @@ public struct CodexUpdateChecker: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpMethod = "GET"
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("CodexUsage", forHTTPHeaderField: "User-Agent")
+        request.setValue("a-usage", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await self.session.data(for: request)

@@ -13,7 +13,7 @@ targets.append(.executableTarget(name: "CodexUsage", dependencies: ["CodexUsageC
 #endif
 
 let package = Package(
-    name: "CodexUsage",
+    name: "a-usage",
     platforms: [.macOS(.v14)],
     products: products,
     targets: targets)

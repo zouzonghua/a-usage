@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zouzonghua/codex-usage/internal/platform"
+	"github.com/zouzonghua/a-usage/internal/platform"
 	"io"
 	"os"
 	"os/exec"
