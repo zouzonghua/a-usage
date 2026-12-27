@@ -54,8 +54,14 @@ struct GoUsageBridgeTests {
         case "$input" in
           *'"operation":"authRefresh"'*|*'"operation":"authLogin"'*)
             printf '%s' '{"result":true}' ;;
-          *'"operation":"accountSwitch"'*)
+          *'"operation":"accountSwitch"'*|*'"operation":"accountReplace"'*)
             printf '%s' '{"result":{"id":"system","email":"fixture@example.test","accountID":"fixture","homePath":"/fixture","source":"system"}}' ;;
+          *'"operation":"agyImport"'*|*'"operation":"agySwitch"'*)
+            printf '%s' '{"result":"fixture"}' ;;
+          *'"operation":"accountRemove"'*|*'"operation":"agyRemove"'*)
+            printf '%s' '{"result":true}' ;;
+          *'"operation":"agyStatus"'*)
+            printf '%s' '{"result":{"windows":[{"label":"Weekly","remainingPercent":50}]}}' ;;
           *'"operation":"accountImport"'*)
             printf '%s' '{"error":{"kind":"legacyIncompatible"}}' ;;
           *) exit 2 ;;
@@ -69,6 +75,15 @@ struct GoUsageBridgeTests {
         let switched = try await bridge.switchAccount(id: "fixture", expectedCredentials: Data("test".utf8))
         #expect(switched.source == .system)
         #expect(switched.email == "fixture@example.test")
+        let replaced = try await bridge.replaceAccount(id: "system", stagingHome: home,
+                                                       expectedCredentials: Data("test".utf8))
+        #expect(replaced.id == "system")
+        let agyID = try await bridge.mutateAntigravity(id: nil, expectedToken: Data("test".utf8))
+        #expect(agyID == "fixture")
+        let agy = try await bridge.fetchAntigravity(id: "system", executable: URL(fileURLWithPath: "/fixture/agy"),
+                                                    expectedToken: Data("test".utf8))
+        #expect(agy.windows.first?.remainingPercent == 50)
+        try await bridge.removeAccount(id: "fixture", provider: .antigravity, expected: Data("test".utf8))
         await #expect(throws: SharedAccountBridgeError.incompatibleLayout) {
             try await bridge.importAccount(stagingHome: home, expectedSystemCredentials: nil)
         }

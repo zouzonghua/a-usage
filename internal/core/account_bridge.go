@@ -3,8 +3,10 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -38,8 +40,30 @@ func runAccountBridge(request bridgeRequest, out io.Writer) error {
 		return writeAuthBridgeFailure(out, "accountStorage")
 	}
 	defer lock.Close()
-	if !inspectAccountInventory(s, newAntigravityStore(s)).Compatible {
+	a := newAntigravityStore(s)
+	provider := "codex"
+	if strings.HasPrefix(request.Operation, "agy") {
+		provider = "antigravity"
+	}
+	if !inspectAccountInventory(s, a).compatibleFor(provider) {
 		return writeAuthBridgeFailure(out, "legacyIncompatible")
+	}
+	if request.Operation == "accountRemove" || request.Operation == "agyRemove" {
+		err := removeBridgedAccount(s, a, request)
+		switch {
+		case errors.Is(err, errLegacyLayout):
+			return writeAuthBridgeFailure(out, "legacyIncompatible")
+		case errors.Is(err, errCurrentAccount):
+			return writeAuthBridgeFailure(out, "currentAccountRemoval")
+		case errors.Is(err, errCredentialsChanged):
+			return writeAuthBridgeFailure(out, "credentialsChanged")
+		case err != nil:
+			return writeAuthBridgeFailure(out, "accountStorage")
+		}
+		return json.NewEncoder(out).Encode(bridgeResponse{Result: true})
+	}
+	if request.Operation == "agyImport" || request.Operation == "agySwitch" {
+		return mutateAntigravityAccount(a, request, out)
 	}
 	if request.Operation == "accountSwitch" {
 		if !profileID.MatchString(request.ProfileID) || len(request.Payload) == 0 {
@@ -62,6 +86,9 @@ func runAccountBridge(request bridgeRequest, out io.Writer) error {
 	account, err := parseLogin(data)
 	if err != nil || (!account.expiry.IsZero() && !account.expiry.After(time.Now())) {
 		return writeAuthBridgeFailure(out, "invalidAuth")
+	}
+	if request.Operation == "accountReplace" {
+		return replaceBridgedAccount(s, request, account, out)
 	}
 	currentData, err := readAuth(s.active)
 	if err != nil {
@@ -91,4 +118,80 @@ func runAccountBridge(request bridgeRequest, out io.Writer) error {
 		id = "system"
 	}
 	return json.NewEncoder(out).Encode(bridgeResponse{Result: codexAccountResult(s, id, saved)})
+}
+
+// Replace one OAuth profile only when its complete original snapshot still
+// matches. The live profile is touched only for the same account identity.
+func replaceBridgedAccount(s store, request bridgeRequest, updated login, out io.Writer) error {
+	id := request.ProfileID
+	if (id != "system" && !profileID.MatchString(id)) || len(request.Payload) == 0 {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	path := s.active
+	if id != "system" {
+		path = s.profilePath(id)
+	}
+	currentData, err := readAuth(path)
+	if err != nil || !bytes.Equal(currentData, request.Payload) {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	current, err := parseLogin(currentData)
+	if err != nil || !current.matches(updated) {
+		return writeAuthBridgeFailure(out, "identityMismatch")
+	}
+	if updated.olderThan(current) {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	systemData, err := readAuth(s.active)
+	if err != nil {
+		return writeAuthBridgeFailure(out, "accountStorage")
+	}
+	system, systemErr := parseLogin(systemData)
+	isActive := id == "system" || (systemErr == nil && system.matches(current))
+	if isActive && !bytes.Equal(systemData, currentData) {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	if id == "system" {
+		if _, err := s.archive(updated); err != nil {
+			return writeAuthBridgeFailure(out, "accountStorage")
+		}
+	}
+	if err := writeAuth(path, updated.data, currentData); err != nil {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	if isActive && id != "system" {
+		if err := writeAuth(s.active, updated.data, systemData); err != nil {
+			return writeAuthBridgeFailure(out, "credentialsChanged")
+		}
+		id = "system"
+	}
+	return json.NewEncoder(out).Encode(bridgeResponse{Result: codexAccountResult(s, id, updated)})
+}
+
+func mutateAntigravityAccount(a antigravityStore, request bridgeRequest, out io.Writer) error {
+	if len(request.Payload) == 0 {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	if request.Operation == "agySwitch" {
+		if !profileID.MatchString(request.ProfileID) {
+			return writeAuthBridgeFailure(out, "credentialsChanged")
+		}
+		if _, err := a.activateChecked(request.ProfileID, request.Payload); err != nil {
+			return writeAuthBridgeFailure(out, "credentialsChanged")
+		}
+		return json.NewEncoder(out).Encode(bridgeResponse{Result: "system"})
+	}
+	data, err := readAuth(a.activeTokenPath())
+	if err != nil || !bytes.Equal(data, request.Payload) {
+		return writeAuthBridgeFailure(out, "credentialsChanged")
+	}
+	account, err := parseAntigravityLogin(data)
+	if err != nil {
+		return writeAuthBridgeFailure(out, "invalidAuth")
+	}
+	id, err := a.archive(account)
+	if err != nil {
+		return writeAuthBridgeFailure(out, "accountStorage")
+	}
+	return json.NewEncoder(out).Encode(bridgeResponse{Result: id})
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type accountRecord struct {
@@ -19,6 +20,15 @@ type accountInventory struct {
 	Compatible bool            `json:"compatible"`
 	Accounts   []accountRecord `json:"accounts"`
 	Warnings   []string        `json:"warnings"`
+}
+
+func (i accountInventory) compatibleFor(provider string) bool {
+	for _, warning := range i.Warnings {
+		if strings.HasPrefix(warning, provider+" ") || strings.HasPrefix(warning, provider+":") {
+			return false
+		}
+	}
+	return true
 }
 
 // Read the actual layout, including records the Linux OAuth store cannot

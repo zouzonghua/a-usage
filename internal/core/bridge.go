@@ -59,11 +59,14 @@ func runBridge(in io.Reader, out io.Writer, client *http.Client) error {
 		}
 		return json.NewEncoder(out).Encode(bridgeResponse{Result: inspectAccountInventory(s, newAntigravityStore(s))})
 	}
-	if request.Operation == "accountSwitch" || request.Operation == "accountImport" {
+	if request.Operation == "accountSwitch" || request.Operation == "accountImport" || request.Operation == "accountReplace" || request.Operation == "agyImport" || request.Operation == "agySwitch" || request.Operation == "accountRemove" || request.Operation == "agyRemove" {
 		return runAccountBridge(request, out)
 	}
 	if request.Operation == "authRefresh" || request.Operation == "authLogin" {
 		return runAuthBridge(request, out)
+	}
+	if request.Operation == "agyStatus" {
+		return runAGYBridge(request, out)
 	}
 	if request.Operation == "antigravityUsage" {
 		status, err := parseAntigravityUsage(request.Payload)

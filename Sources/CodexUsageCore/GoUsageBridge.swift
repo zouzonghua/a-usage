@@ -74,6 +74,15 @@ struct GoUsageBridge: Sendable {
         return AntigravityUsage(windows: value.windows)
     }
 
+    func fetchAntigravity(id: String, executable: URL, expectedToken: Data) async throws -> AntigravityUsage {
+        var request = Request(operation: "agyStatus", accessToken: nil, accountID: nil,
+                              baseURL: nil, payload: expectedToken)
+        request.profileID = id
+        request.executable = executable.path
+        let value: AGYUsage = try await send(request)
+        return AntigravityUsage(windows: value.windows)
+    }
+
     func authenticate(executable: URL, stagingHome: URL, refreshing: Bool, timeout: TimeInterval) async throws {
         var request = Request(operation: refreshing ? "authRefresh" : "authLogin",
                               accessToken: nil, accountID: nil, baseURL: nil, payload: nil)
@@ -96,6 +105,29 @@ struct GoUsageBridge: Sendable {
                               baseURL: nil, payload: expectedSystemCredentials)
         request.stagingHome = stagingHome.path
         return try await send(request, cancellable: false)
+    }
+
+    func replaceAccount(id: String, stagingHome: URL, expectedCredentials: Data) async throws -> CodexAccount {
+        var request = Request(operation: "accountReplace", accessToken: nil, accountID: nil,
+                              baseURL: nil, payload: expectedCredentials)
+        request.stagingHome = stagingHome.path
+        request.profileID = id
+        return try await send(request, cancellable: false)
+    }
+
+    func mutateAntigravity(id: String?, expectedToken: Data) async throws -> String {
+        var request = Request(operation: id == nil ? "agyImport" : "agySwitch", accessToken: nil,
+                              accountID: nil, baseURL: nil, payload: expectedToken)
+        request.profileID = id
+        return try await send(request, cancellable: false)
+    }
+
+    func removeAccount(id: String, provider: UsageProvider, expected: Data) async throws {
+        var request = Request(operation: provider == .codex ? "accountRemove" : "agyRemove",
+                              accessToken: nil, accountID: nil, baseURL: nil, payload: expected)
+        request.profileID = id
+        let result: Bool = try await send(request, cancellable: false)
+        guard result else { throw CodexUsageError.credentialsChanged }
     }
 
     private func request<Value: Decodable>(
@@ -151,11 +183,14 @@ struct GoUsageBridge: Sendable {
             case ("authUnavailable", _): throw CodexUsageError.authenticationUnavailable
             case ("loginFailed", _): throw CodexUsageError.loginFailed
             case ("codexMissing", _): throw CodexUsageError.codexExecutableMissing
+            case ("agyMissing", _): throw CodexUsageError.network("Antigravity CLI is missing.")
+            case ("agyUnavailable", _): throw CodexUsageError.network("Could not query Antigravity.")
             case ("identityMismatch", _): throw CodexUsageError.identityMismatch
             case ("invalidAuth", _): throw CodexUsageError.invalidAuth
             case ("invalidStaging", _): throw CodexUsageError.accountStorage("Invalid staging directory.")
             case ("legacyIncompatible", _): throw SharedAccountBridgeError.incompatibleLayout
             case ("credentialsChanged", _): throw CodexUsageError.credentialsChanged
+            case ("currentAccountRemoval", _): throw CodexUsageError.currentAccountRemoval
             case ("accountStorage", _): throw CodexUsageError.accountStorage("Could not update account credentials.")
             default: throw CodexUsageError.invalidResponse
             }

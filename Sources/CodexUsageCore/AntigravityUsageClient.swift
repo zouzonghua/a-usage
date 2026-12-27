@@ -79,6 +79,15 @@ public struct AntigravityUsageClient: Sendable {
     }
 
     public func fetchUsage(for account: AntigravityAccount, store: AntigravityAuthStore) async throws -> AntigravityUsage {
+        if let bridge, let executable = self.executableOverride ?? Self.executableURL() {
+            let expected = try store.tokenData(for: account)
+            do {
+                return try await bridge.fetchAntigravity(id: account.id, executable: executable, expectedToken: expected)
+            } catch SharedAccountBridgeError.incompatibleLayout {
+                // Read-only compatibility inspection declined the old layout
+                // before starting a subprocess or changing saved credentials.
+            }
+        }
         if account.source == .system {
             return try await self.fetchUsage()
         }

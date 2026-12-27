@@ -306,6 +306,29 @@ public final class CodexAccountStore {
         }
     }
 
+    @MainActor
+    public func replaceCredentialsShared(for account: CodexAccount, at homeURL: URL, data: Data,
+                                         expectedData: Data?, helperURL: URL?) async throws -> CodexAccount {
+        guard let helperURL, let expectedData else {
+            return try self.replaceCredentials(for: account, with: data, expectedData: expectedData)
+        }
+        let credentials = try Self.parseCredentials(data: data)
+        guard !credentials.isAPIKey, Self.sameIdentity(account.identity, credentials.identity) else {
+            throw CodexUsageError.identityMismatch
+        }
+        if account.source == .saved {
+            try self.validateManagedHome(URL(fileURLWithPath: account.homePath, isDirectory: true))
+        }
+        do {
+            let result = try await GoUsageBridge(executable: helperURL)
+                .replaceAccount(id: account.id, stagingHome: homeURL, expectedCredentials: expectedData)
+            try self.synchronizeSystemCredentials()
+            return result
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            return try self.replaceCredentials(for: account, with: data, expectedData: expectedData)
+        }
+    }
+
     /// Makes the selected profile the account used by the regular Codex CLI.
     /// The current auth file is first copied into an app-owned profile so switching back is possible.
     public func activate(_ account: CodexAccount) throws {
@@ -372,6 +395,28 @@ public final class CodexAccountStore {
 
     public func removeManagedHome(_ homeURL: URL) {
         try? self.removeManagedAccountFiles(at: homeURL)
+    }
+
+    @MainActor
+    public func removeAccountShared(_ account: CodexAccount, helperURL: URL?) async throws {
+        guard !self.isCurrentAccount(account) else { throw CodexUsageError.currentAccountRemoval }
+        guard let helperURL else { try self.removeAccount(account); return }
+        try self.validateManagedHome(URL(fileURLWithPath: account.homePath, isDirectory: true))
+        guard let expected = try? self.authData(for: account) else {
+            try self.removeAccount(account)
+            return
+        }
+        let credentials = try Self.parseCredentials(data: expected)
+        guard !credentials.isAPIKey else { try self.removeAccount(account); return }
+        guard Self.sameIdentity(account.identity, credentials.identity) else {
+            throw CodexUsageError.credentialsChanged
+        }
+        do {
+            try await GoUsageBridge(executable: helperURL)
+                .removeAccount(id: account.id, provider: .codex, expected: expected)
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            try self.removeAccount(account)
+        }
     }
 
     public func removeAccount(_ account: CodexAccount) throws {

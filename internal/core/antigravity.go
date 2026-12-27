@@ -236,6 +236,10 @@ func (a antigravityStore) switchTargetAvailable(id string) error {
 }
 
 func (a antigravityStore) activate(id string) (antigravityLogin, error) {
+	return a.activateChecked(id, nil)
+}
+
+func (a antigravityStore) activateChecked(id string, expected []byte) (antigravityLogin, error) {
 	if id == "system" {
 		data, err := readAuth(a.activeTokenPath())
 		if err != nil {
@@ -249,6 +253,9 @@ func (a antigravityStore) activate(id string) (antigravityLogin, error) {
 	targetData, err := readAuth(a.profileTokenPath(id))
 	if err != nil {
 		return antigravityLogin{}, err
+	}
+	if expected != nil && !bytes.Equal(targetData, expected) {
+		return antigravityLogin{}, errors.New("credentials changed during the operation; retry")
 	}
 	target, err := parseAntigravityLogin(targetData)
 	if err != nil {
@@ -264,6 +271,12 @@ func (a antigravityStore) activate(id string) (antigravityLogin, error) {
 			if _, err := a.archive(current); err != nil {
 				return antigravityLogin{}, err
 			}
+		}
+	}
+	if expected != nil {
+		latest, err := readAuth(a.profileTokenPath(id))
+		if err != nil || !bytes.Equal(latest, expected) {
+			return antigravityLogin{}, errors.New("credentials changed during the operation; retry")
 		}
 	}
 	if err := writeAuth(a.activeTokenPath(), targetData, currentData); err != nil {
@@ -506,6 +519,10 @@ func fetchAntigravityStatus(customHome string) (antigravityStatus, []byte, error
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	return fetchAntigravityStatusAt(ctx, exe, customHome)
+}
+
+func fetchAntigravityStatusAt(ctx context.Context, exe, customHome string) (antigravityStatus, []byte, error) {
 	cmd := exec.CommandContext(ctx, exe, "usage", "--json")
 	if customHome != "" {
 		cmd.Env = isolatedAgyEnv(customHome)
@@ -536,8 +553,13 @@ func fetchAntigravityStatus(customHome string) (antigravityStatus, []byte, error
 }
 
 func fetchAntigravityStatusForAccount(a antigravityStore, account savedAntigravityLogin) (antigravityStatus, error) {
+	return fetchAntigravityStatusForAccountWith(a, account, fetchAntigravityStatus)
+}
+
+func fetchAntigravityStatusForAccountWith(a antigravityStore, account savedAntigravityLogin,
+	fetch func(string) (antigravityStatus, []byte, error)) (antigravityStatus, error) {
 	if account.id == "system" {
-		status, _, err := fetchAntigravityStatus("")
+		status, _, err := fetch("")
 		if err != nil {
 			return antigravityStatus{}, err
 		}
@@ -563,12 +585,18 @@ func fetchAntigravityStatusForAccount(a antigravityStore, account savedAntigravi
 		}
 	}
 
-	status, updatedToken, err := fetchAntigravityStatus(tempHome)
+	status, updatedToken, err := fetch(tempHome)
 	if err != nil {
 		return antigravityStatus{}, err
 	}
 	if len(updatedToken) > 0 && !bytes.Equal(updatedToken, account.tokenData) {
-		_ = writeAuth(a.profileTokenPath(account.id), updatedToken, account.tokenData)
+		updated, err := parseAntigravityLogin(updatedToken)
+		if err != nil || (account.email != "" && updated.email != "" && !account.matches(updated)) {
+			return antigravityStatus{}, errors.New("Antigravity returned a different account")
+		}
+		if err := writeAuth(a.profileTokenPath(account.id), updatedToken, account.tokenData); err != nil {
+			return antigravityStatus{}, err
+		}
 	}
 	status.Account = account.label(account.id)
 	return status, nil

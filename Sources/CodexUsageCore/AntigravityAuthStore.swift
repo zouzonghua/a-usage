@@ -226,6 +226,57 @@ public final class AntigravityAuthStore: @unchecked Sendable {
             source: .system)
     }
 
+    @MainActor
+    public func importLoginShared(helperURL: URL?) async throws -> AntigravityAccount {
+        guard let helperURL,
+              let system = self.account(id: "system", homeURL: self.systemHomeURL, source: .system)
+        else { return try self.importLogin() }
+        let expected = try self.tokenData(for: system)
+        do {
+            let id = try await GoUsageBridge(executable: helperURL).mutateAntigravity(id: nil, expectedToken: expected)
+            guard let imported = self.account(id: id, homeURL: self.savedHomesURL.appendingPathComponent(id), source: .saved)
+            else { throw CodexUsageError.invalidAuth }
+            return imported
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            return try self.importLogin()
+        }
+    }
+
+    @MainActor
+    public func switchToAccountShared(_ account: AntigravityAccount, helperURL: URL?) async throws -> AntigravityAccount {
+        guard account.source == .saved else { return account }
+        guard let helperURL else { return try self.switchToAccount(account) }
+        try self.validateManagedHome(URL(fileURLWithPath: account.homePath, isDirectory: true))
+        let expected = try self.tokenData(for: account)
+        do {
+            _ = try await GoUsageBridge(executable: helperURL).mutateAntigravity(id: account.id, expectedToken: expected)
+            guard let active = self.account(id: "system", homeURL: self.systemHomeURL, source: .system)
+            else { throw CodexUsageError.invalidAuth }
+            return active
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            return try self.switchToAccount(account)
+        }
+    }
+
+    @MainActor
+    public func removeAccountShared(_ account: AntigravityAccount, helperURL: URL?) async throws {
+        guard account.source == .saved, !self.isCurrentAccount(account) else {
+            throw CodexUsageError.currentAccountRemoval
+        }
+        guard let helperURL else { try self.removeAccount(account); return }
+        try self.validateManagedHome(URL(fileURLWithPath: account.homePath, isDirectory: true))
+        guard let expected = try? self.tokenData(for: account) else {
+            try self.removeAccount(account)
+            return
+        }
+        do {
+            try await GoUsageBridge(executable: helperURL)
+                .removeAccount(id: account.id, provider: .antigravity, expected: expected)
+        } catch SharedAccountBridgeError.incompatibleLayout {
+            try self.removeAccount(account)
+        }
+    }
+
     public func removeAccount(_ account: AntigravityAccount) throws {
         guard account.source == .saved, !self.isCurrentAccount(account) else {
             throw CodexUsageError.currentAccountRemoval

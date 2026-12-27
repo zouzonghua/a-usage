@@ -224,3 +224,196 @@ func TestAccountBridgeArchivesAndSwitchesLegacyProfiles(t *testing.T) {
 		t.Fatal("legacy metadata changed")
 	}
 }
+
+func TestSharedReplaceAndRemoveSafely(t *testing.T) {
+	s := authFixtureStore(t)
+	active := authFixture("original", "active@example.test")
+	if err := writeAuth(s.active, active, nil); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(s.root, "staging", fixtureID)
+	if err := os.MkdirAll(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := authFixture("other", "other@example.test")
+	if err := writeAuth(filepath.Join(stage, "auth.json"), other, nil); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAccountBridge(bridgeRequest{Operation: "accountReplace", ProfileID: "system", StagingHome: stage, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "identityMismatch") {
+		t.Fatal("cross-account replacement accepted")
+	}
+	current, _ := readAuth(s.active)
+	if !bytes.Equal(current, active) {
+		t.Fatal("current account altered")
+	}
+	updated := authFixture("updated", "active@example.test")
+	if err := writeAuth(filepath.Join(stage, "auth.json"), updated, other); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountReplace", ProfileID: "system", StagingHome: stage, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	current, _ = readAuth(s.active)
+	if !bytes.Equal(current, updated) {
+		t.Fatalf("replacement failed: %s", out.String())
+	}
+	account, err := parseLogin(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.archive(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(s.root, "accounts.json")
+	index, _ := json.Marshal([]map[string]string{{"id": id, "homePath": filepath.Dir(s.profilePath(id)), "note": "keep-unrelated-fields"}})
+	if err := writeAuth(indexPath, index, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Extra user files require legacy handling, and cannot be deleted by Go.
+	extra := filepath.Join(filepath.Dir(s.profilePath(id)), "config.toml")
+	if err := os.WriteFile(extra, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountRemove", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "legacyIncompatible") {
+		t.Fatal("unexpected directory was removed")
+	}
+	if data, err := os.ReadFile(extra); err != nil || string(data) != "preserve" {
+		t.Fatal("extra file lost")
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountRemove", ProfileID: id, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "credentialsChanged") {
+		t.Fatal("stale deletion accepted")
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "accountRemove", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"result":true`) {
+		t.Fatalf("remove failed: %s", out.String())
+	}
+	if _, err := os.Stat(filepath.Dir(s.profilePath(id))); !os.IsNotExist(err) {
+		t.Fatal("removed profile still exists")
+	}
+	got, _ := readAuth(indexPath)
+	if string(got) != "[]" {
+		t.Fatal("legacy index not reconciled")
+	}
+	current, _ = readAuth(s.active)
+	if !bytes.Equal(current, updated) {
+		t.Fatal("active credentials lost")
+	}
+}
+
+func TestSharedAntigravityAccountOperations(t *testing.T) {
+	s := authFixtureStore(t)
+	a := newAntigravityStore(s)
+	active := []byte(`{"email":"current@example.test","token":"fixture1"}`)
+	other := []byte(`{"email":"other@example.test","token":"fixture2"}`)
+	if err := writeAuth(a.activeTokenPath(), active, nil); err != nil {
+		t.Fatal(err)
+	}
+	login, err := parseAntigravityLogin(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := a.archive(login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAccountBridge(bridgeRequest{Operation: "agyImport", Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Result string }
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || !profileID.MatchString(result.Result) {
+		t.Fatalf("agy import error: %s", out.String())
+	}
+	originalID := result.Result
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "agySwitch", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := readAuth(a.activeTokenPath())
+	if !bytes.Equal(current, other) {
+		t.Fatalf("agy switch failed: %s", out.String())
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "agyRemove", ProfileID: id, Payload: other}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "currentAccountRemoval") {
+		t.Fatal("active AGY account removed")
+	}
+	out.Reset()
+	if err := runAccountBridge(bridgeRequest{Operation: "agyRemove", ProfileID: originalID, Payload: active}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"result":true`) {
+		t.Fatalf("agy removal failed: %s", out.String())
+	}
+	current, _ = readAuth(a.activeTokenPath())
+	if !bytes.Equal(current, other) {
+		t.Fatal("agy current lost")
+	}
+}
+
+func TestSharedAGYStatusUsesIsolatedProfile(t *testing.T) {
+	s := authFixtureStore(t)
+	a := newAntigravityStore(s)
+	active := []byte(`{"email":"active@example.test","token":"current"}`)
+	saved := []byte(`{"email":"saved@example.test","token":"original"}`)
+	if err := writeAuth(a.activeTokenPath(), active, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAuth(a.profileTokenPath(fixtureID), saved, nil); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(t.TempDir(), "agy")
+	fake := `#!/bin/sh
+set -eu
+test "$*" = "usage --json"
+token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+grep -q 'saved@example.test' "$token"
+printf '%s' '{"email":"saved@example.test","token":"renewed"}' > "$token"
+printf '%s\n' '{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.5}]}]}}}'
+`
+	if err := os.WriteFile(exe, []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAGYBridge(bridgeRequest{ProfileID: fixtureID, Executable: exe, Payload: saved}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"remainingPercent":50`) {
+		t.Fatalf("unexpected AGY result: %s", out.String())
+	}
+	current, _ := readAuth(a.activeTokenPath())
+	actual, _ := readAuth(a.profileTokenPath(fixtureID))
+	if !bytes.Equal(current, active) || !strings.Contains(string(actual), "renewed") || strings.Contains(out.String(), "renewed") {
+		t.Fatal("AGY isolation or output confidentiality failed")
+	}
+	// A separate unsupported Codex profile must not block AGY.
+	if err := writeAuth(s.active, []byte(`{"OPENAI_API_KEY":"fixture"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	inventory := inspectAccountInventory(s, a)
+	if inventory.compatibleFor("codex") || !inventory.compatibleFor("antigravity") {
+		t.Fatal("provider-specific compatibility failed")
+	}
+}
