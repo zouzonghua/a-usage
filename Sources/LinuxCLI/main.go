@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -347,57 +345,6 @@ func printAllProviderAccounts(output io.Writer, s store) error {
 	return nil
 }
 
-func printAllStatuses(output io.Writer, s store, client *http.Client) error {
-	accounts, err := s.listedAccounts()
-	if err != nil {
-		return err
-	}
-	if len(accounts) == 0 {
-		_, err := parseLogin(nil)
-		return err
-	}
-	failed := 0
-	for index, account := range accounts {
-		if index > 0 {
-			fmt.Fprintln(output)
-		}
-		fmt.Fprintf(output, "%s %s (%s)\n", accountMarker(account.id), account.label(account.id), account.id)
-		path := s.profilePath(account.id)
-		if account.id == "system" {
-			path = s.active
-		}
-		credentials := account.login
-		status, err := quotaForLogin(credentials, client, func(account login) (login, error) {
-			updated, err := renewAt(s, path, account)
-			if err == nil {
-				credentials = updated
-			}
-			return updated, err
-		})
-		if err != nil {
-			fmt.Fprintf(output, "  Quota unavailable: %v\n", err)
-			failed++
-			continue
-		}
-		detailsClient := *client
-		if detailsClient.Timeout == 0 || detailsClient.Timeout > 8*time.Second {
-			detailsClient.Timeout = 8 * time.Second
-		}
-		resets := "unavailable"
-		if count, err := resetCount(&detailsClient, credentials); err == nil {
-			resets = strconv.Itoa(count)
-		}
-		fmt.Fprintf(output, "  Plan: %s\n  Reset credits: %s\n  Subscription expires: %s\n",
-			first(status.plan, "unavailable"), resets, localStatusTime(subscriptionExpiry(&detailsClient, credentials)))
-		printWindow(output, "  5-hour", status.Primary)
-		printWindow(output, "  Weekly", status.Secondary)
-	}
-	if failed != 0 {
-		return fmt.Errorf("quota unavailable for %d of %d accounts", failed, len(accounts))
-	}
-	return nil
-}
-
 func quotaProgressBar(remaining int) string {
 	const width = 10
 	if remaining < 0 {
@@ -452,37 +399,6 @@ func printSectionHeader(output io.Writer, title string) {
 		}
 	}
 	fmt.Fprintln(output, title)
-}
-
-func printAllProviderStatuses(output io.Writer, s store, client *http.Client) error {
-	sections := 0
-	var errs []error
-
-	if accounts, err := s.listedAccounts(); err == nil && len(accounts) > 0 {
-		printSectionHeader(output, "Codex")
-		if err := printAllStatuses(newIndentWriter(output, "  "), s, client); err != nil {
-			errs = append(errs, err)
-		}
-		sections++
-	}
-
-	a := newAntigravityStore(s)
-	if accounts, err := a.listedAccounts(); err == nil && len(accounts) > 0 {
-		if sections > 0 {
-			fmt.Fprintln(output)
-		}
-		printSectionHeader(output, "Antigravity")
-		if err := printAntigravityStatuses(newIndentWriter(output, "  "), a); err != nil {
-			errs = append(errs, err)
-		}
-		sections++
-	}
-
-	if sections == 0 {
-		_, err := parseLogin(nil)
-		return err
-	}
-	return errors.Join(errs...)
 }
 
 func printWindow(output io.Writer, name string, window *quotaWindow) {
