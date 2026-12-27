@@ -32,7 +32,7 @@ au switch <id>
 au update  # Linux only
 ```
 
-See `au --help` for more commands, including provider selection and Beta updates.
+Saved UUIDs select the provider automatically. See `au --help` or `au <command> --help`.
 
 Codex requires OAuth file credentials (`cli_auth_credentials_store = "file"`); Antigravity requires `agy`. Switching accounts closes running sessions on Linux; on macOS, restart them manually. Unsupported legacy accounts remain available in the macOS app.
 
