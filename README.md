@@ -26,18 +26,13 @@ Ensure `~/.local/bin` is in your PATH. The previous `cu` command remains compati
 
 ```sh
 au status
-au status -p codex
-au status -p antigravity
-au status --json
-
 au login
 au accounts
 au switch <id>
-au remove <id>
-
 au update
-au update --beta
 ```
+
+See `au --help` for more commands, including provider selection and Beta updates.
 
 Codex requires OAuth file credentials (`cli_auth_credentials_store = "file"`); Antigravity requires `agy`. Switching accounts closes the corresponding running sessions.
 

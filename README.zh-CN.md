@@ -26,18 +26,13 @@ install -m 755 a-usage-linux ~/.local/bin/au
 
 ```sh
 au status
-au status -p codex
-au status -p antigravity
-au status --json
-
 au login
 au accounts
 au switch <id>
-au remove <id>
-
 au update
-au update --beta
 ```
+
+更多命令（包括供应商筛选和 Beta 更新）见 `au --help`。
 
 Codex 需要 OAuth 文件凭据（`cli_auth_credentials_store = "file"`），Antigravity 需要 `agy`。切换账号会关闭对应的当前运行会话。
 
